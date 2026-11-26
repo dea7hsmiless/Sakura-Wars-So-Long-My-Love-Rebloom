@@ -290,16 +290,36 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     // The dither itself is only a few levels, well below this range; an edge or a glyph is well above it.
     let flat = 1.0 - smoothstep(0.045, 0.16, high - low);
     c = mix(c, avg, mix(0.15, 0.98, flat));
-    // Temporal de-dither: the previous frame is valid when bit 8 of options is set. Blend it in only
-    // when the picture is flat and the two frames are close, so a fade loses more dither while a cut
-    // or fast motion leaves no ghost.
+    // Temporal de-dither: the previous frame is valid when bit 8 of options is set. It averages the
+    // dither of two frames, which a still picture can afford and a moving one cannot.
+    //
+    // A fade is the case this has to tell apart from "still": every pixel moves by the same small
+    // amount, so the per-pixel change is under the motion threshold and the old test blended the
+    // previous frame in -- a ghost of the frame before, which is exactly what a fade shows. The test
+    // is whether the neighbours are moving *with* this pixel: the dither of a still picture changes
+    // independently pixel by pixel, while a fade carries the whole picture up or down together.
     if ((blit.options & 256u) != 0u) {
         let size = vec2<f32>(f32(blit.width), f32(blit.height));
         let at = vec2<i32>(floor(in.uv * size));
         let prev = texel(blit.previous, at.x, at.y).rgb;
         let motion = abs(luma(avg) - luma(prev));
         let still = 1.0 - smoothstep(0.015, 0.08, motion);
-        c = mix(c, (c + prev) * 0.5, 0.55 * flat * still);
+
+        // How far this pixel moved, against how far its neighbours moved. The raw texels are read
+        // here, not scene_texel: that helper already averages in the previous frame when the
+        // interlace blend is on, which would halve the very difference being measured.
+        let cur_at = luma(texel(blit.current, at.x, at.y).rgb);
+        let prev_at = luma(prev);
+        let here = cur_at - prev_at;
+        let nx = luma(texel(blit.current, at.x + 2, at.y).rgb) - luma(texel(blit.previous, at.x + 2, at.y).rgb);
+        let ny = luma(texel(blit.current, at.x, at.y + 2).rgb) - luma(texel(blit.previous, at.x, at.y + 2).rgb);
+        // All three moved the same way (a fade), versus this one alone (dither, or real motion).
+        // The deltas are in luma units (1 = white), so a step of 0.01 gives a product of 1e-4; a
+        // dither's opposite-sign deltas give a negative product. 1e-5 sits between the two.
+        let together = min(min(here * nx, here * ny), here * here);
+        let fading = smoothstep(0.0, 1e-5, together) * (1.0 - smoothstep(0.02, 0.09, abs(here)));
+
+        c = mix(c, (c + prev) * 0.5, 0.55 * flat * still * (1.0 - fading));
     }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

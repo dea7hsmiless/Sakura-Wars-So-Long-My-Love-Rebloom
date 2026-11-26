@@ -1,3 +1,11 @@
+# Runtime state: written by the game/launcher on first run, never source
+Rebloom-0.1-Windows-x86_64/game/keys.ini
+Rebloom-0.1-Windows-x86_64/game/gamepad.ini
+Rebloom-0.1-Windows-x86_64/game/logs/
+Rebloom-0.1-Windows-x86_64/game/states/
+Rebloom-0.1-Windows-x86_64/game/vu1-live/
+Rebloom-0.1-Windows-x86_64/game/*.ps2
+
 # Installed texture packs and the user's own pack archives: large third-party art, never in git
 Rebloom-0.1-Windows-x86_64/textures/
 Rebloom-0.1-Windows-x86_64/packs/

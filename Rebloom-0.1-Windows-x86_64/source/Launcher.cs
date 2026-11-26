@@ -1832,6 +1832,73 @@ namespace SakuraLauncher
             catch (Exception) { return 0; }
         }
 
+        // The scale a PCSX2 pack works at, read from the first few filenames: the <bits> field states the
+        // texture's console size, and the .dds header states the replacement's size, so their ratio is
+        // the pack's scale. "" when it cannot be read.
+        static string PackScaleLabel(string root)
+        {
+            try
+            {
+                if (!Directory.Exists(root)) return "";
+                // Sample across the whole pack, not the first few: a pack mixes scales (a 1x texture beside
+                // 4x art is normal), and the files come back in name order, which is not size order.
+                string[] all = Directory.GetFiles(root, "*.dds");
+                int step = Math.Max(1, all.Length / 60);
+                int seen = 0;
+                Dictionary<int, long> weight = new Dictionary<int, long>();   // scale -> bytes, so big art counts more
+                for (int i = 0; i < all.Length; i += step)
+                {
+                    if (++seen > 80) break;
+                    string file = all[i];
+                    string name = Path.GetFileNameWithoutExtension(file);
+                    int dash = name.LastIndexOf('-');
+                    if (dash < 0 || name.Length - dash - 1 != 8) continue;
+                    int bits;
+                    if (!int.TryParse(name.Substring(dash + 1), System.Globalization.NumberStyles.HexNumber,
+                                      System.Globalization.CultureInfo.InvariantCulture, out bits)) continue;
+                    // The console size, from the packed bits: TW at 6, TH at 10.
+                    int tw = (bits >> 6) & 0xF, th = (bits >> 10) & 0xF;
+                    if (tw < 1 || tw > 11 || th < 1 || th > 11) continue;
+                    int cw = 1 << tw, ch = 1 << th;
+                    int rw = 0, rh = 0;
+                    long size = 0;
+                    using (FileStream fs = File.OpenRead(file))
+                    {
+                        byte[] head = new byte[20];
+                        if (fs.Read(head, 0, 20) != 20) continue;
+                        if (head[0] != 'D' || head[1] != 'D' || head[2] != 'S' || head[3] != ' ') continue;
+                        rh = BitConverter.ToInt32(head, 12);
+                        rw = BitConverter.ToInt32(head, 16);
+                        size = fs.Length;
+                    }
+                    if (cw <= 0 || ch <= 0 || rw % cw != 0 || rh % ch != 0) continue;
+                    int scale = rw / cw;
+                    if (scale < 1 || scale > 8 || rw / cw != rh / ch) continue;
+                    weight[scale] = (weight.ContainsKey(scale) ? weight[scale] : 0) + size;
+                }
+                int best = 0;
+                long bestWeight = 0;
+                int hd = 0;
+                long hdBytes = 0;
+                foreach (KeyValuePair<int, long> kv in weight)
+                {
+                    if (kv.Value > bestWeight) { best = kv.Key; bestWeight = kv.Value; }
+                    if (kv.Key > 1 && kv.Value > hdBytes) { hd = kv.Key; hdBytes = kv.Value; }
+                }
+                // Report the HD share, not the majority: a pack is mostly 1x art (the same size as the game's
+                // own), and the part that changes anything is the upscaled one.
+                if (hd > 1)
+                {
+                    long total = 0;
+                    foreach (KeyValuePair<int, long> kv in weight) total += kv.Value;
+                    int percent = total > 0 ? (int)Math.Round(100.0 * hdBytes / total) : 0;
+                    return " at " + hd + "x (" + percent + "% of the art is upscaled)";
+                }
+                return best > 1 ? " at " + best + "x" : "";
+            }
+            catch (Exception) { return ""; }
+        }
+
         // How many manifest lines point at a PNG that is really there. -1 when there is no manifest at all.
         static int PackTextureCount(string manifestRoot)
         {
@@ -2187,11 +2254,12 @@ namespace SakuraLauncher
             string help = cat == "Game" ? "Language, the memory card and where things live."
                         : cat == "Advanced" ? "Diagnostics. Change these only when something is wrong."
                         : cat == "Controls" ? "Keyboard and gamepad bindings. The game reads the files when you return to its window."
+                        : cat == "Textures" ? "Replace the game's own textures with a pack. A pack is an archive or folder of either textures_index.tsv plus its PNGs, or PCSX2 .dds textures."
                         : cat == "Display" ? "Display-side options. Launcher colors apply when the launcher reopens. Exclusive full screen is the default; Borderless is the safer choice if it causes trouble."
                         : "Display-side options. The game's own picture is not modified.";
             Panel p = Standard("Settings", "Settings", help);
 
-            string[] categories = { "Display", "Graphics", "Controls", "Game", "Advanced" };
+            string[] categories = { "Display", "Graphics", "Textures", "Controls", "Game", "Advanced" };
             for (int i = 0; i < categories.Length; i++)
             {
                 string name = categories[i];   // the loop variable itself would be captured, and be past the end by the time it is clicked
@@ -2204,8 +2272,11 @@ namespace SakuraLauncher
             card.BackColor = Palette.Card;
             // A row spans 760 px at most: past that the label and its stepper drift so far apart that the row reads as
             // two unrelated things, which is what happened at 1920 px wide.
+            // The Graphics card carries the texture-pack row, which needs room below the last button. The
+            // scroll panel is 532 px tall from y = 88, so a card taller than that is cut off at the bottom and
+            // its last controls cannot be reached without scrolling: size it to fit.
             card.SetBounds(228, 140, Math.Min(760, Math.Max(560, content.Width - 264)),
-                cat == "Display" ? 540 : cat == "Graphics" ? 566 : 460);
+                cat == "Display" ? 540 : cat == "Graphics" ? 566 : cat == "Textures" ? 300 : 460);
             card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             p.Controls.Add(card);
 
@@ -2250,8 +2321,12 @@ namespace SakuraLauncher
                 ButtonAt(card, "Performance preset", 24, 350, 210, delegate { ApplyGraphicsPreset(false); }, false);
                 ButtonAt(card, "Quality preset", 250, 350, 190, delegate { ApplyGraphicsPreset(true); }, false);
 
+
+            }
+            else if (cat == "Textures")
+            {
                 Label texLabel = LabelAt("Texture pack", 10f, false);
-                texLabel.SetBounds(24, 400, 150, 24);
+                texLabel.SetBounds(24, 28, 150, 24);
                 card.Controls.Add(texLabel);
 
                 ComboBox packBox = new ComboBox();
@@ -2260,13 +2335,13 @@ namespace SakuraLauncher
                 packBox.BackColor = Palette.Field;
                 packBox.ForeColor = Palette.Ink;
                 packBox.Font = new Font("Segoe UI", 9.5f);
-                packBox.SetBounds(180, 396, Math.Max(180, card.Width - 310), 26);
+                packBox.SetBounds(180, 24, Math.Max(180, card.Width - 310), 26);
                 packBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 card.Controls.Add(packBox);
 
                 Label packNote = LabelAt("", 9f, false);
                 packNote.ForeColor = Palette.Muted;
-                packNote.SetBounds(24, 430, Math.Max(360, card.Width - 48), 46);
+                packNote.SetBounds(24, 58, Math.Max(360, card.Width - 48), 84);
                 packNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 card.Controls.Add(packNote);
 
@@ -2285,7 +2360,8 @@ namespace SakuraLauncher
                         if (dds != null)
                         {
                             int n = PackDdsCount(dds);
-                            packNote.Text = n + " PCSX2 replacement textures ready (" + dds + ").";
+                            string scale = PackScaleLabel(dds);
+                            packNote.Text = n + " PCSX2 replacement textures ready" + scale + " (" + dds + ").";
                         }
                         else
                         {
@@ -2311,7 +2387,7 @@ namespace SakuraLauncher
                     refreshPacks();
                 };
 
-                ButtonAt(card, "Install pack...", 24, 486, 148, delegate
+                ButtonAt(card, "Install pack...", 24, 152, 148, delegate
                 {
                     using (OpenFileDialog pick = new OpenFileDialog())
                     {
@@ -2321,7 +2397,7 @@ namespace SakuraLauncher
                         InstallPackChosen(delegate { return InstallPackFromArchive(pick.FileName); });
                     }
                 }, false);
-                ButtonAt(card, "Add folder...", 172, 486, 136, delegate
+                ButtonAt(card, "Add folder...", 172, 152, 136, delegate
                 {
                     using (FolderBrowserDialog pick = new FolderBrowserDialog())
                     {
@@ -2330,7 +2406,7 @@ namespace SakuraLauncher
                         InstallPackChosen(delegate { return InstallPackFromFolder(pick.SelectedPath); });
                     }
                 }, false);
-                ButtonAt(card, "Remove", 316, 486, 96, delegate
+                ButtonAt(card, "Remove", 316, 152, 96, delegate
                 {
                     string value = Get("textures", "");
                     if (value.Length == 0) return;
@@ -2344,14 +2420,14 @@ namespace SakuraLauncher
                         catch (Exception ex) { Append("texture pack: " + ex.Message); }
                     }
                     Append("texture pack removed: " + value);
-                    ShowSettingsFor("Graphics");
+                    ShowSettingsFor("Textures");
                 }, false);
-                ButtonAt(card, "Open folder", 420, 486, 124, delegate
+                ButtonAt(card, "Open folder", 420, 152, 124, delegate
                 {
                     Directory.CreateDirectory(PacksDir);
                     Process.Start(new ProcessStartInfo(PacksDir) { UseShellExecute = true });
                 }, false);
-                ButtonAt(card, "Make a pack...", 552, 486, 140, delegate { DumpTextures(); }, false);
+                ButtonAt(card, "Make a pack...", 552, 152, 140, delegate { DumpTextures(); }, false);
 
                 refreshPacks();
             }
