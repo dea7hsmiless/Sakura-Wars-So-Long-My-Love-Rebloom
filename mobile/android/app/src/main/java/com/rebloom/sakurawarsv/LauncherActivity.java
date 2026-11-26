@@ -44,6 +44,7 @@ import java.util.List;
  */
 public class LauncherActivity extends Activity {
     private static final int PICK_ISO = 1001;
+    private static final int PICK_PACK = 1002;
     private static final int BG = Color.rgb(24, 11, 20);
     private static final int RAIL = Color.rgb(16, 7, 14);
     private static final int CARD = Color.rgb(43, 20, 35);
@@ -57,7 +58,7 @@ public class LauncherActivity extends Activity {
     private static final String[] PAGES = { "Play", "Install", "Settings", "Support", "About" };
 
     private SharedPreferences prefs;
-    private File discDir, dataDir;
+    private File discDir, dataDir, packDir;
     private TextView status;
     private TextView heading;
     private TextView subheading;
@@ -73,8 +74,10 @@ public class LauncherActivity extends Activity {
         if (external == null) external = getFilesDir();
         discDir = new File(external, "discs");
         dataDir = new File(external, "data");
+        packDir = new File(dataDir, "textures");
         discDir.mkdirs();
         dataDir.mkdirs();
+        packDir.mkdirs();
         buildFrame();
         show("Play");
     }
@@ -441,6 +444,225 @@ public class LauncherActivity extends Activity {
         addButtonRow(advanced, clear);
         advanced.addView(label("Removes logs, states and translated-code caches. Memory cards are kept.", 10, false, MUTED));
         content.addView(advanced);
+
+        content.addView(packCard());
+    }
+
+    /** Settings -> Texture pack: install, switch off or remove a pack. */
+    private LinearLayout packCard() {
+        LinearLayout card = card();
+        card.addView(label("TEXTURE PACK", 10, true, GOLD));
+        File active = activePack();
+        int count = TexturePacks.textureCount(active);
+        String note;
+        if (active == null) {
+            note = pref("textures", "").isEmpty()
+                    ? "No pack installed. A pack is a .zip that contains textures_index.tsv; a folder of loose "
+                      + "PNGs is ignored, and no pack ships with Rebloom."
+                    : "The selected pack has no textures_index.tsv, so the game would ignore it.";
+        } else if (count <= 0) {
+            note = "That pack's textures_index.tsv lists no PNG that is there. Import it again, or turn it off.";
+        } else {
+            note = count + " replacement textures ready.\n" + active.getAbsolutePath();
+        }
+        card.addView(label(note, 11, false, active != null && count > 0 ? INK : MUTED));
+
+        TextView install = button("Install .zip...", true, new View.OnClickListener() {
+            @Override public void onClick(View v) { choosePack(); }
+        });
+        TextView off = button("Game's own", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                setPref("textures", "");
+                show(page);
+            }
+        });
+        addButtonRow(card, install, off);
+
+        // With more than one pack installed, offer the switch without going through the picker again.
+        final List<File> others = new ArrayList<>();
+        String current = pref("textures", "");
+        for (File pack : installedPacks())
+            if (!pack.getName().equals(current)) others.add(pack);
+        if (!others.isEmpty()) {
+            card.addView(label("SWITCH TO", 9, true, MUTED));
+            for (final File pack : others) {
+                TextView pick = button(pack.getName(), false, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        setPref("textures", pack.getName());
+                        show(page);
+                    }
+                });
+                addButtonRow(card, pick);
+            }
+        }
+
+        if (active != null) {
+            TextView remove = button("Remove pack", false, new View.OnClickListener() {
+                @Override public void onClick(View v) { removePack(); }
+            });
+            addButtonRow(card, remove);
+        }
+
+        TextView dump = button("Make a pack...", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { dumpTextures(); }
+        });
+        addButtonRow(card, dump);
+        card.addView(label("Make a pack plays the game once and writes every texture it sees into "
+                + "texture-dump/, which you can then edit and install. Extracted textures are the game's art.",
+                10, false, MUTED));
+        return card;
+    }
+
+    /**
+     * Starts the game with the dump on. The dump is written while the game runs, so nothing has to
+     * survive the game being closed.
+     */
+    private void dumpTextures() {
+        String disc = findDisc();
+        if (disc == null) {
+            Toast.makeText(this, "Import a disc first: the dump is made by playing the game.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        File folder = new File(dataDir, "texture-dump");
+        File tex = new File(folder, "tex");
+        if (!tex.exists() && !tex.mkdirs()) {
+            Toast.makeText(this, "The dump folder could not be made.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] existing = tex.list();
+        if (existing != null && existing.length > 0) {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Make a texture pack")
+                    .setMessage("There is already a dump in\n" + folder + "\n\nAdd to it? Existing PNGs are kept.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Add to it", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int which) { startDump(); }
+                    })
+                    .show();
+            return;
+        }
+        startDump();
+    }
+
+    private void startDump() {
+        String disc = findDisc();
+        if (disc == null) return;
+        File shader = new File(dataDir, "blit-dedither.wgsl");
+        try { copyAsset("blit-dedither.wgsl", shader); } catch (IOException ignored) { }
+        String lang = pref("language", "en");
+        Intent i = new Intent(this, GameActivity.class);
+        i.putExtra("disc", disc);
+        i.putExtra("data", dataDir.getAbsolutePath());
+        i.putExtra("memcard", new File(dataDir, "jp".equals(lang) ? "play-japanese.ps2" : "play-english.ps2").getAbsolutePath());
+        i.putExtra("look", pref("look", "1"));
+        i.putExtra("aspect", pref("aspect", "16:9"));
+        i.putExtra("scale", pref("scale", "1"));
+        i.putExtra("dedither", pref("dedither", "1"));
+        i.putExtra("deinterlace", pref("deinterlace", "off"));
+        i.putExtra("touch", pref("touch", "1"));
+        i.putExtra("tap", pref("tap_advance", "1"));
+        i.putExtra("haptics", pref("haptics", "1"));
+        i.putExtra("stick_haptics", pref("stick_haptics", "1"));
+        i.putExtra("touch_color", pref("touch_color", "#F5A9C1"));
+        i.putExtra("touch_opacity", pref("touch_opacity", "0.7"));
+        i.putExtra("shader", shader.getAbsolutePath());
+        // A pack must not be dumped over itself: the dump wins.
+        i.putExtra("textures", "");
+        i.putExtra("dump", new File(dataDir, "texture-dump").getAbsolutePath());
+        Toast.makeText(this, "Play to the art you want to redo, then close the game.", Toast.LENGTH_LONG).show();
+        startActivity(i);
+    }
+
+    private void choosePack() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        // Some file providers report a generic type for .zip, so this is wider than it needs to be
+        // and the extension is checked after the pick.
+        i.setType("*/*");
+        startActivityForResult(i, PICK_PACK);
+    }
+
+    private File activePack() {
+        String value = pref("textures", "");
+        if (value.isEmpty()) return null;
+        return TexturePacks.manifestRoot(new File(packDir, value));
+    }
+
+    /** Every installed pack that has a manifest, so a second one can be switched to. */
+    private List<File> installedPacks() {
+        List<File> found = new ArrayList<>();
+        File[] children = packDir.listFiles();
+        if (children == null) return found;
+        java.util.Arrays.sort(children);
+        for (File child : children)
+            if (child.isDirectory() && !child.getName().startsWith(".")
+                    && TexturePacks.manifestRoot(child) != null) found.add(child);
+        return found;
+    }
+
+    private void importPack(final Uri uri) {
+        final String name = displayName(uri);
+        if (!name.toLowerCase().endsWith(".zip")) {
+            Toast.makeText(this, "A texture pack must be a .zip.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final ProgressDialog progress = new ProgressDialog(this);
+        progress.setMessage("Installing " + name + "...");
+        progress.setCancelable(false);
+        progress.show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String error = "";
+                File installed = null;
+                InputStream in = null;
+                try {
+                    in = getContentResolver().openInputStream(uri);
+                    installed = TexturePacks.installZip(in, name, packDir);
+                } catch (TexturePacks.PackException e) {
+                    error = e.getMessage();
+                } catch (Exception e) {
+                    error = "The pack could not be installed: " + e.getMessage();
+                } finally {
+                    try { if (in != null) in.close(); } catch (IOException ignored) { }
+                }
+                final File done = installed;
+                final String why = error;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (progress.isShowing()) progress.dismiss();
+                        if (done != null) {
+                            setPref("textures", done.getName());
+                            Toast.makeText(LauncherActivity.this, "Installed " + done.getName(),
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(LauncherActivity.this);
+                            b.setTitle("Texture pack");
+                            b.setMessage(why.isEmpty() ? "That pack could not be read." : why);
+                            b.setPositiveButton("OK", null);
+                            b.show();
+                        }
+                        show(page);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void removePack() {
+        final File active = activePack();
+        if (active == null) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Texture pack")
+                .setMessage("Remove \"" + pref("textures", "") + "\"?\n\n" + active.getAbsolutePath())
+                .setNegativeButton("Keep", null)
+                .setPositiveButton("Remove", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        setPref("textures", "");
+                        TexturePacks.deleteTree(active);
+                        show(page);
+                    }
+                })
+                .show();
     }
 
     private void choiceRow(LinearLayout card, String title, String key, String[] labels, String[] values, String fallback) {
@@ -592,6 +814,8 @@ public class LauncherActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == PICK_ISO && result == RESULT_OK && data != null && data.getData() != null)
             importDisc(data.getData());
+        if (request == PICK_PACK && result == RESULT_OK && data != null && data.getData() != null)
+            importPack(data.getData());
     }
 
     private String displayName(Uri uri) {
@@ -692,6 +916,8 @@ public class LauncherActivity extends Activity {
             i.putExtra("touch_color", pref("touch_color", "#F5A9C1"));
             i.putExtra("touch_opacity", pref("touch_opacity", "0.7"));
             i.putExtra("shader", shader.getAbsolutePath());
+            File pack = activePack();
+            i.putExtra("textures", pack != null ? pack.getAbsolutePath() : "");
             startActivity(i);
         } catch (Exception e) {
             Toast.makeText(this, "The game could not start: " + e.getMessage(), Toast.LENGTH_LONG).show();

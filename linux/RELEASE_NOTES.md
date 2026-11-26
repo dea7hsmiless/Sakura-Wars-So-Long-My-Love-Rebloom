@@ -44,7 +44,7 @@ program as the Windows build, linked against SDL2 and Vulkan on Linux.
 | No verified widescreen patch | `16:9` is a presentation stretch. PCSX2 has no patch for this disc's CRC (`5AC9154D`), so true Hor+ widescreen needs a game patch. |
 | Disc 2 untested past boot | It boots, detects layer 1 and reaches the health screen; the rest of the disc is unplayed. |
 | One Linux machine | Built and boot-tested on Ubuntu 24.04 under WSL 2 with a Vulkan-capable GPU. Other distributions and handhelds still need testing. |
-| HD texture packs are external | The runtime accepts a folder of PNG overrides (`game/textures`), but no pack is included. |
+| HD texture packs are external | Settings -> Texture pack installs a `.zip` that contains `textures_index.tsv`; no pack is included. See `HD-TEXTURES.md`. |
 | glibc requirement | The launcher and game are built against glibc 2.39 (Ubuntu 24.04 or newer). |
 
 ## Requirements

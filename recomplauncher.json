@@ -107,6 +107,7 @@
   ],
   "folders": {
     "game": [{ "path": "{install}/game" }],
+    "textures": [{ "path": "{data}/textures" }],
     "saves": [{ "path": "{data}/game/data" }],
     "logs": [
       { "path": "{data}/game/data/logs" },

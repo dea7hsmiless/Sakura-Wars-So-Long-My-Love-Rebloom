@@ -2,8 +2,8 @@ Rebloom 0.1 - Android arm64
 ===========================
 
 File:  Rebloom-0.1-android-arm64.apk
-Size:  50,034,100 B
-SHA-256: 33606b015243fed6292971ec39172f3c0e0c0506bec9948ce0d7d9787ea417ee
+Size:  50,050,868 B
+SHA-256: 3b66165a0fa5ddaaae52ae0b9070025d39a0fcbf9bc2f9a6dc0aad4cc62e28b6
 
 Requirements
 ------------
@@ -21,6 +21,11 @@ Install
    set the display to 16:9, 4:3 or Fill. The internal resolution starts at 1x.
    "Tap to advance" sends Cross on a short tap. A Bluetooth controller can be
    paired in Android's Bluetooth settings and works beside the pad.
+4. HD texture packs: Settings -> Texture pack -> "Install .zip...". The pack must
+   be a .zip containing textures_index.tsv; it is copied into app storage and
+   switched on. "Game's own" turns it off, "Remove pack" deletes it.
+   "Make a pack..." plays the game once and writes every texture it can replace
+   into texture-dump/, which you can then edit and install.
 
 The host-GPU emulator test reached the launcher, loaded the save, formatted the
 memory card and reached the Sega/opening screens. A physical phone is still

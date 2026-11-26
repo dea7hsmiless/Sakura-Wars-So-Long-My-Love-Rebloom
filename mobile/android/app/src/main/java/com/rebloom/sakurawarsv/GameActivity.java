@@ -16,7 +16,8 @@ public class GameActivity extends SDLActivity {
     private static native void nativeLaunch(String disc, String data, String memcard, String shader,
                                             String look, String aspect, String scale, String touch,
                                             String tap, String deinterlace, String dedither,
-                                            String title, String controllerDb);
+                                            String title, String controllerDb, String textures,
+                                            String dump);
 
     static {
         System.loadLibrary("SDL2");
@@ -52,7 +53,8 @@ public class GameActivity extends SDLActivity {
                 i.getStringExtra("shader"), i.getStringExtra("look"), i.getStringExtra("aspect"),
                 i.getStringExtra("scale"), touch ? "1" : "0", tap ? "1" : "0",
                 i.getStringExtra("deinterlace"), i.getStringExtra("dedither"),
-                "Sakura Wars V: So Long, My Love - Rebloom", controllerDb);
+                "Sakura Wars V: So Long, My Love - Rebloom", controllerDb,
+                i.getStringExtra("textures"), i.getStringExtra("dump"));
         super.onCreate(state);
         if (touch) {
             overlay = new TouchOverlay(this, tap, haptics, stickHaptics, touchColor, touchOpacity);

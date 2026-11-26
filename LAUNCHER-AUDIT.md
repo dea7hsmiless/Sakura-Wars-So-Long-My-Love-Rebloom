@@ -48,6 +48,8 @@ something is missing) and tested by driving the real build through UI Automation
 | 38 | Browse still left the game pointing at an external ISO. | Browse, a typed path and drag-and-drop all run the importer; only a file already in `discs\` is used in place. |
 | 39 | Game alpha fades show the PS2 dither pattern on a sharp LCD. | Added a **De-dither** shader (`game\blit-dedither.wgsl`): a pattern-aware 8x8 average plus a previous-frame blend, full in flat fades/video and lighter at edges, **on by default**. |
 | 40 | Arrow keys, Tab and Enter never reached the keyboard capture dialog. | The capture form handles them in `ProcessCmdKey` before Windows uses them for dialog navigation; Left, Right, Up, Down, Tab, Enter, Esc and letters were tested through the real launcher. |
+| 41 | A texture pack had to be pointed at by hand, and a folder of loose PNGs silently did nothing. | Every launcher now has a pack manager. Windows: Settings -> Graphics; Linux, Android and iOS: Settings -> Texture pack. **Install .zip...** copies a pack into the launcher's `textures` folder, the manifest is normalised to the pack root, the game gets `PS2_TEX_OVERRIDE_DIR` and `PS2_TEX_OVERRIDE_ALL=1`, and a pack with no `textures_index.tsv` is refused with an explanation. The Windows install also runs headless as `--install-pack`. |
+| 42 | Nobody could make a pack: the content key never left the GPU thread. | **Make a pack...** in the same section starts the game once with `PS2_DUMP_TEXTURES` set. Every texture the override path understands is written to `texture-dump/` as a PNG at its own size, and `textures_index.tsv` is appended while the game runs, so closing the window still leaves a usable manifest. |
 
 ## Open
 

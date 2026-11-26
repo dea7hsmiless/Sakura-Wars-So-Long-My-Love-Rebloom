@@ -2,8 +2,8 @@ Rebloom 0.1 - iOS arm64 (unsigned)
 ==================================
 
 File:  Rebloom-0.1-ios-unsigned.ipa
-Size:  20,969,301 B
-SHA-256: 0f8f178eb5fc189817d24a922671cc22bf3bcfbc55cd71bd05aea683d4db7344
+Size:  20,977,019 B
+SHA-256: 7cd631122e69bc345f79c87fe50b604b47b141347dc1221cb57cfa1378b987a6
 
 Requirements
 ------------
@@ -23,6 +23,11 @@ Install
    Settings > Bluetooth and works beside the pad.
 4. If an older Rebloom is installed, delete it before installing this build;
    iOS can otherwise keep the old blank icon or cache.
+5. HD texture packs: Settings -> Texture pack -> "Install .zip...". The pack must
+   be a .zip containing textures_index.tsv; it is copied into the app's Documents
+   folder and switched on. "Game's own (none)" turns it off, "Remove pack" deletes it.
+   "Make a pack..." plays the game once and writes every texture it can replace
+   into game-data/texture-dump, which you can then edit and install.
 
 The launcher now shows the key-art banner and rail logo; the app icons are
 opaque RGB. The nav-spacer crash that stopped the previous launcher is fixed.

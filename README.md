@@ -133,7 +133,9 @@ Android/iOS default to **1× internal resolution**.
   The iOS launcher and game boot on iPhone, but touch/haptics and later scenes remain under test.
 - The iOS IPA raises Metal's storage-buffer limit to eight (the GS pass needs seven), capped at
   the adapter limit.
-- HD texture overrides are supported; no texture pack is included.
+- HD texture packs can be made and installed from Settings on every platform. **Make a pack...**
+  plays the game once and writes every replaceable texture as a PNG plus a manifest; edit the PNGs
+  and install the folder. No pack is included. The format is documented in `HD-TEXTURES.md`.
 
 ## Build from source
 
@@ -159,11 +161,23 @@ cd mobile/android
 java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain --no-daemon assembleDebug
 ```
 
+JDK 21 is required; a newer JDK makes Gradle 8.14 fail while reading the build script. Point
+`local.properties` at a platform-tools SDK and the build installs what it needs.
+
 iOS (unsigned IPA, from Windows with the iPhoneOS SDK and Swift clang):
 
 ```powershell
 python mobile/ios/build_ios.py
 ```
+
+Pack install on both mobile platforms is checked without a device:
+
+```powershell
+python tests/test_texture_packs.py
+```
+
+That runs the Android installer on a desktop JVM and a transcription of the iOS ZIP reader against
+Python's `zipfile`.
 
 Build details are in `Rebloom-0.1-Windows-x86_64/source/REBUILD.md`,
 `BUILDING.md` and `RESULTS.md`.

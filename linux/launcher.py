@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 import tkinter as tk
+import uuid
+import zipfile
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -152,6 +154,144 @@ def state_dir() -> Path:
     if os.environ.get("APPIMAGE"):
         return Path.home() / ".local" / "share" / "rebloom"
     return app_dir()
+
+
+# ---------------- texture packs ----------------
+#
+# A pack is a folder with textures_index.tsv in it plus the PNGs it names. The launcher installs a
+# .zip or a folder into state.textures, normalises the manifest to the pack root, and stores only the
+# folder name in launcher.ini, so moving the whole install keeps packs working. The runtime wants the
+# folder that holds the manifest, not its parent.
+
+PACK_MANIFEST = "textures_index.tsv"
+PACK_NO_MANIFEST = (
+    "That pack has no textures_index.tsv, so the game would ignore it.\n\n"
+    "A texture pack is the manifest plus the PNGs it names. A folder of loose PNGs is not a pack, "
+    "and no pack ships with Rebloom."
+)
+
+
+def manifest_root(path: Path | None) -> Path | None:
+    """The folder holding textures_index.tsv, or None."""
+    if path is None or not path.is_dir():
+        return None
+    for sub in ("", "assets_unpacked", "mods"):
+        candidate = path / sub if sub else path
+        if (candidate / PACK_MANIFEST).is_file():
+            return candidate
+    try:
+        for child in sorted(path.iterdir()):
+            if child.is_dir() and (child / PACK_MANIFEST).is_file():
+                return child
+    except OSError:
+        pass
+    return None
+
+
+def pack_texture_count(root: Path | None) -> int:
+    """Manifest lines whose PNG is really there. -1 when there is no manifest at all."""
+    if root is None:
+        return -1
+    count = 0
+    try:
+        text = (root / PACK_MANIFEST).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) < 6:
+            continue
+        if (root / fields[5].strip()).is_file():
+            count += 1
+    return count
+
+
+def resolve_pack(base: Path, value: str) -> Path | None:
+    """A stored value is a folder name under base/textures, or a path."""
+    if not value:
+        return None
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        rooted = manifest_root(base / "textures" / value)
+        if rooted is not None:
+            return rooted
+    return manifest_root(base / value) or manifest_root(candidate)
+
+
+def _safe_pack_name(name: str) -> str:
+    blocked = '\\/:*?"<>|'
+    clean = "".join(" " if c in blocked else c for c in (name or "").strip()).strip(" .")
+    return clean[:60].strip() or "texture pack"
+
+
+def install_texture_pack(source: Path, packs: Path) -> tuple[Path | None, str]:
+    """Installs a .zip or a folder into packs. Returns (folder, "") or (None, reason)."""
+    if not source.exists():
+        return None, f"That pack is not there: {source}"
+    packs.mkdir(parents=True, exist_ok=True)
+    staging = packs / (".incoming-" + uuid.uuid4().hex)
+    try:
+        if source.is_dir():
+            shutil.copytree(source, staging)
+        elif zipfile.is_zipfile(source):
+            with zipfile.ZipFile(source) as archive:
+                root = staging.resolve()
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    target = (staging / info.filename).resolve()
+                    if root not in target.parents:
+                        continue  # never write outside the pack
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(info) as reader, open(target, "wb") as writer:
+                        shutil.copyfileobj(reader, writer)
+        else:
+            return None, f"Not a folder or a .zip: {source}"
+        manifest = manifest_root(staging)
+        if manifest is None:
+            shutil.rmtree(staging, ignore_errors=True)
+            return None, PACK_NO_MANIFEST
+        if manifest != staging:
+            flat = packs / (".flat-" + uuid.uuid4().hex)
+            shutil.copytree(manifest, flat)
+            shutil.rmtree(staging, ignore_errors=True)
+            staging = flat
+        name = _safe_pack_name(source.stem if source.is_file() else source.name)
+        target = packs / name
+        n = 2
+        while target.exists():
+            target = packs / f"{name} ({n})"
+            n += 1
+        shutil.move(str(staging), str(target))
+        return target, ""
+    except (OSError, zipfile.BadZipFile) as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        return None, f"The pack could not be installed: {exc}"
+
+
+def write_ini_value(path: Path, key: str, value: str) -> None:
+    """Sets one key, keeping every other line of launcher.ini."""
+    lines: list[str] = []
+    replaced = False
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            text = raw.rstrip("\r")
+            if "=" in text and text.split("=", 1)[0].strip() == key:
+                lines.append(f"{key}={value}")
+                replaced = True
+            else:
+                lines.append(text)
+    except FileNotFoundError:
+        lines = ["; Sakura Wars V launcher settings"]
+    except OSError:
+        lines = ["; Sakura Wars V launcher settings"]
+    if not replaced:
+        lines.append(f"{key}={value}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 class Launcher:
@@ -457,9 +597,17 @@ class Launcher:
         if self.get("sharp", ""):
             env["PS2_SHARP_2D"] = self.get("sharp", "")
         env["PS2_LOOK"] = self.get("look", "1")
-        textures = self.base / "game" / "textures"
-        if textures.is_dir():
-            env["PS2_TEX_OVERRIDE_DIR"] = str(textures)
+        active = self.active_pack()
+        if active is None:
+            legacy = self.base / "game" / "textures"
+            active = manifest_root(legacy)
+        if active is not None:
+            env["PS2_TEX_OVERRIDE_DIR"] = str(active)
+            # A manifest records the stamps its author's files had. Force every entry so an installed
+            # pack applies even when the archive kept those stamps.
+            env["PS2_TEX_OVERRIDE_ALL"] = "1"
+        elif self.get("textures", ""):
+            self.log(f"texture pack has no {PACK_MANIFEST}: {self.get('textures', '')}")
         env["PS2_ASPECT"] = self.get("aspect", "16:9")
         env["PS2_EXCLUSIVE_FULLSCREEN"] = "1" if self.get("fs_mode", "exclusive") == "exclusive" else "0"
         if self.get("deinterlace", "off") == "off":
@@ -473,6 +621,104 @@ class Launcher:
         if self.get("backend", ""):
             env["PS2_GPU_BACKEND"] = self.get("backend", "")
         return env
+
+    @property
+    def packs_dir(self) -> Path:
+        return self.base / "textures"
+
+    def installed_packs(self) -> list[Path]:
+        """Every folder under textures/ that holds a manifest, newest name last."""
+        found: list[Path] = []
+        try:
+            for child in sorted(self.packs_dir.iterdir()):
+                if child.is_dir() and not child.name.startswith(".") and manifest_root(child) is not None:
+                    found.append(child)
+        except OSError:
+            pass
+        return found
+
+    def active_pack(self) -> Path | None:
+        """The manifest folder of the selected pack, or None."""
+        return resolve_pack(self.base, self.get("textures", ""))
+
+    def use_pack(self, name: str) -> None:
+        self.set("textures", name)
+        self.log("texture pack: " + (name or "the game's own"))
+        self.show_page("settings")
+
+    def install_pack(self, source: Path) -> None:
+        installed, error = install_texture_pack(source, self.packs_dir)
+        if installed is None:
+            messagebox.showwarning(APP, error)
+            return
+        self.set("textures", installed.name)
+        self.log(f"texture pack installed: {installed}")
+        self.show_page("settings")
+
+    def choose_pack_zip(self) -> None:
+        name = filedialog.askopenfilename(title="Install a texture pack",
+                                          filetypes=[("Texture packs", "*.zip"), ("All files", "*.*")])
+        if name:
+            self.install_pack(Path(name))
+
+    def choose_pack_folder(self) -> None:
+        name = filedialog.askdirectory(title="Folder with a textures_index.tsv")
+        if name:
+            self.install_pack(Path(name))
+
+    def remove_pack(self) -> None:
+        value = self.get("textures", "")
+        active = self.active_pack()
+        if not value or active is None:
+            return
+        if not messagebox.askyesno(APP, f'Remove the texture pack "{value}"?\n\n{active}'):
+            return
+        self.set("textures", "")
+        if active.parent == self.packs_dir:
+            shutil.rmtree(active, ignore_errors=True)
+        self.log(f"texture pack removed: {value}")
+        self.show_page("settings")
+
+    def open_packs(self) -> None:
+        self.packs_dir.mkdir(parents=True, exist_ok=True)
+        self.open_path(self.packs_dir)
+
+    def dump_textures(self) -> None:
+        """Start the game once with the dump on, into a folder the player can then edit."""
+        if not self.runner.is_file():
+            messagebox.showerror(APP, f"The game runner is missing:\n{self.runner}")
+            return
+        folder = self.base / "texture-dump"
+        try:
+            (folder / "tex").mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror(APP, f"The dump folder could not be made:\n{exc}")
+            return
+        if any((folder / "tex").glob("*.png")):
+            if not messagebox.askyesno(APP, f"There is already a dump in\n{folder}\n\nAdd to it? "
+                                           "Existing PNGs are kept."):
+                return
+        env = self.launch_env()
+        # The pack being applied must not be dumped over itself.
+        env.pop("PS2_TEX_OVERRIDE_DIR", None)
+        env.pop("PS2_TEX_OVERRIDE_ALL", None)
+        env["PS2_DUMP_TEXTURES"] = str(folder)
+        args = self.launch_args()
+        if not args:
+            messagebox.showinfo(APP, "Choose a disc image first; the dump is made by playing the game.")
+            return
+        try:
+            subprocess.Popen(args, cwd=str(self.resources / "game"), env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as exc:
+            messagebox.showerror(APP, f"The game could not start:\n{exc}")
+            return
+        self.log(f"dumping textures to {folder}")
+        messagebox.showinfo(APP, "The game is starting. Play to the art you want to redo, then close it.\n\n"
+                                 f"Textures are written to:\n{folder}\n\n"
+                                 "When you are done, use Install .zip... or Add folder... on that folder.")
+        self.root.after(600, self.root.destroy)
 
     def play(self) -> None:
         if not self.runner.is_file():
@@ -882,6 +1128,49 @@ class Launcher:
         card = self.card()
         inner = tk.Frame(card, bg=CARD)
         inner.pack(fill="x", padx=22, pady=14)
+        tk.Label(inner, text="Texture pack", bg=CARD, fg=GOLD,
+                 font=("DejaVu Sans", 10, "bold")).pack(anchor="w")
+        active = self.active_pack()
+        count = pack_texture_count(active)
+        if active is None:
+            selected = self.get("textures", "")
+            note = ("That folder has no textures_index.tsv, so the game would ignore it. "
+                    "A folder of loose PNGs is not a pack."
+                    if selected else
+                    "No pack installed. A pack is a .zip or folder that contains textures_index.tsv; "
+                    "loose PNGs are ignored, and no pack ships with Rebloom.")
+        elif count <= 0:
+            note = "That pack's textures_index.tsv lists no PNG that is there. Reinstall it, or remove it."
+        else:
+            note = f"{count} replacement textures ready - {active}"
+        tk.Label(inner, text=note, bg=CARD, fg=MUTED, font=("DejaVu Sans", 8),
+                 wraplength=650, justify="left").pack(anchor="w", pady=(2, 8))
+        packs = self.installed_packs()
+        if len(packs) > 1 or (packs and active is None):
+            chooser = tk.Frame(inner, bg=CARD)
+            chooser.pack(fill="x", pady=(0, 8))
+            tk.Label(chooser, text="Use", bg=CARD, fg=INK,
+                     font=("DejaVu Sans", 9)).pack(side="left")
+            current = self.get("textures", "")
+            for pack in packs:
+                chosen = pack.name == current
+                self.button(chooser, pack.name + ("  (on)" if chosen else ""),
+                            (lambda n=pack.name: self.use_pack(n)),
+                            primary=chosen, width=max(12, len(pack.name) + 6)).pack(side="left", padx=4)
+            self.button(chooser, "Game's own" + ("  (on)" if not current else ""),
+                        lambda: self.use_pack(""), primary=not current, width=14).pack(side="left", padx=4)
+        row = tk.Frame(inner, bg=CARD)
+        row.pack(fill="x")
+        self.button(row, "Install .zip...", self.choose_pack_zip, width=16).pack(side="left")
+        self.button(row, "Add folder...", self.choose_pack_folder, width=15).pack(side="left", padx=8)
+        if active is not None:
+            self.button(row, "Remove", self.remove_pack, width=10).pack(side="left")
+        self.button(row, "Open folder", self.open_packs, width=13).pack(side="left", padx=8)
+        self.button(row, "Make a pack...", self.dump_textures, width=15).pack(side="left")
+
+        card = self.card()
+        inner = tk.Frame(card, bg=CARD)
+        inner.pack(fill="x", padx=22, pady=14)
         tk.Label(inner, text="Advanced", bg=CARD, fg=GOLD, font=("DejaVu Sans", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
         self.stepper(inner, 1, "De-dither", "dedither", [("On (soften fades)", "1"), ("Off", "0")], "1",
                      "Temporal 8×8 pattern-aware; smoother fades and video, lighter at edges.")
@@ -1053,9 +1342,10 @@ def direct_main(args) -> int:
     if get("sharp", ""):
         env["PS2_SHARP_2D"] = get("sharp", "")
     env["PS2_LOOK"] = get("look", "1")
-    textures = state / "game" / "textures"
-    if textures.is_dir():
-        env["PS2_TEX_OVERRIDE_DIR"] = str(textures)
+    active = resolve_pack(state, get("textures", "")) or manifest_root(state / "game" / "textures")
+    if active is not None:
+        env["PS2_TEX_OVERRIDE_DIR"] = str(active)
+        env["PS2_TEX_OVERRIDE_ALL"] = "1"
     env["PS2_ASPECT"] = get("aspect", "16:9")
     env["PS2_EXCLUSIVE_FULLSCREEN"] = "1" if get("fs_mode", "exclusive") == "exclusive" else "0"
     if get("deinterlace", "off") == "off":
@@ -1094,6 +1384,7 @@ def main() -> int:
     parser.add_argument("--disc2")
     parser.add_argument("--lang")
     parser.add_argument("--data")
+    parser.add_argument("--install-pack", dest="install_pack")
     args, _ = parser.parse_known_args()
 
     if args.data:
@@ -1101,6 +1392,21 @@ def main() -> int:
             os.environ["REBLOOM_HOME"] = str(Path(args.data).expanduser().resolve())
         except OSError:
             pass
+    if args.install_pack:
+        # The same install the Settings page runs, without a window, so a script or a support
+        # reply can use it.
+        state = state_dir()
+        installed, error = install_texture_pack(Path(args.install_pack), state / "textures")
+        if installed is None:
+            _say(error)
+            return 1
+        try:
+            write_ini_value(state / "launcher.ini", "textures", installed.name)
+        except OSError as exc:
+            _say(f"{APP}: installed, but launcher.ini could not be written: {exc}")
+            return 1
+        print(installed)
+        return 0
     if args.direct:
         return direct_main(args)
 

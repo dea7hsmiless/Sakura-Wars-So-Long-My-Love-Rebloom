@@ -60,7 +60,9 @@ f03adf533f56e90733ba0547e23f862847770b8710b24b93b117377f374f9a35  Rebloom-0.1-Wi
   Hor+ widescreen needs a game patch.
 - Texture filtering/AA in the launcher covers the runtime's Crisp/Soft/Sharp looks and smooth-edge
   AA; no separate MSAA/anisotropic path yet.
-- HD texture overrides are supported, but no texture pack is included.
+- HD texture packs can be installed from Settings on Windows, Linux, Android and iOS (a `.zip` or a
+  folder containing `textures_index.tsv`). No texture pack is included, and there is no tool to
+  build one yet; `HD-TEXTURES.md` documents the format.
 - **2×/3× upscaling on Windows can show jagged edges or a ghost trail during fades.** 1× is
   clean; mobile defaults to 1×. A fix is planned for a later release.
 - **Android has not been run on a physical phone.** The host-GPU emulator is the only device

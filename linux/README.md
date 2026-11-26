@@ -98,17 +98,44 @@ be opened and edited by hand.
 - **F11** — full screen
 - A game controller recognized by SDL works too.
 
+## Texture packs
+
+Settings -> **Texture pack** makes and installs an HD texture pack.
+
+- **Make a pack...** starts the game once with `PS2_DUMP_TEXTURES` set and writes
+  every texture the override path can replace into `~/.local/share/rebloom/texture-dump`
+  (or `$REBLOOM_HOME/texture-dump`): one PNG per texture at its own size, plus
+  `textures_index.tsv`. Play to the art you want to redo, then close the game.
+- Edit a PNG. Keep the key and size columns alone; replace the picture at 2x, 4x or
+  8x the recorded size for an HD override.
+- **Install .zip...** or **Add folder...** installs it into
+  `~/.local/share/rebloom/textures` and switches it on. A folder without
+  `textures_index.tsv` is refused, because the game ignores loose PNGs.
+
+No pack ships with Rebloom. The format, the size and alpha rules, and what the dump
+covers are documented in `HD-TEXTURES.md` in the repository.
+
+From a script:
+
+```sh
+./"Rebloom Launcher" --install-pack MyPack.zip
+```
+
 ## Files
 
 ```
 Rebloom Launcher        the launcher (self-contained)
-Rebloom.sh              convenience wrapper
+Rebloom.sh              convenience wrapper (tar only)
 game/SakuraWarsV        the recompiled game
 game/blit-dedither.wgsl the de-dither shader
 game/data/              settings, memory cards, logs, translation caches
 discs/                  imported disc images (never shipped)
+textures/               installed texture packs (none shipped, tar only)
 launcher.ini            your settings
 ```
+
+An AppImage cannot write inside itself, so it keeps `launcher.ini`, `game/data/`
+and `textures/` in `~/.local/share/rebloom` instead.
 
 ## Notes
 

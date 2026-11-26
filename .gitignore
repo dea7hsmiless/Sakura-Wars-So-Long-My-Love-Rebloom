@@ -1,3 +1,8 @@
+# Installed texture packs and the user's own pack archives: large third-party art, never in git
+Rebloom-0.1-Windows-x86_64/textures/
+Rebloom-0.1-Windows-x86_64/packs/
+*.dds
+
 # Build and release artifacts
 *.zip
 *.tar.gz
@@ -30,3 +35,13 @@ mobile/ios/dist/*.ipa
 __pycache__/
 *.pyc
 Rebloom-0.1-Windows-x86_64/Rebloom Launcher.exe
+
+# Android Gradle output (already covered above, kept together for a fresh clone)
+mobile/android/app/build/
+
+# Test scratch
+tests/__pycache__/
+tests/.work/
+
+# Built launcher (the build script makes it; only the source is versioned)
+Rebloom-0.1-Windows-x86_64/source/Rebloom Launcher.exe

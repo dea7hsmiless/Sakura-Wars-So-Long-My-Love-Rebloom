@@ -15,7 +15,7 @@ namespace {
 
 struct Launch {
     std::string disc, data, memcard, shader;
-    std::string look, aspect, scale, touch, tap, deinterlace, dedither, title, controller_db;
+    std::string look, aspect, scale, touch, tap, deinterlace, dedither, title, controller_db, textures, dump;
 };
 
 std::atomic<Launch *> g_launch{nullptr};
@@ -41,7 +41,7 @@ Java_com_rebloom_sakurawarsv_GameActivity_nativeLaunch(JNIEnv *env, jclass, jstr
                                                        jstring memcard, jstring shader, jstring look,
                                                        jstring aspect, jstring scale, jstring touch,
                                                        jstring tap, jstring deinterlace, jstring dedither,
-                                                       jstring title, jstring controller_db) {
+                                                       jstring title, jstring controller_db, jstring textures, jstring dump) {
     Launch *launch = new Launch;
     launch->disc = text(env, disc);
     launch->data = text(env, data);
@@ -56,6 +56,8 @@ Java_com_rebloom_sakurawarsv_GameActivity_nativeLaunch(JNIEnv *env, jclass, jstr
     launch->dedither = text(env, dedither);
     launch->title = text(env, title);
     launch->controller_db = text(env, controller_db);
+    launch->textures = text(env, textures);
+    launch->dump = text(env, dump);
     Launch *old = g_launch.exchange(launch, std::memory_order_acq_rel);
     delete old;
     __android_log_print(ANDROID_LOG_INFO, "Rebloom", "nativeLaunch disc=%s data=%s", launch->disc.c_str(),
@@ -79,6 +81,8 @@ extern "C" int SDL_main(int argc, char **argv) {
     const std::string dedither = launch ? launch->dedither : "1";
     const std::string title = launch ? launch->title : "Sakura Wars V: So Long, My Love - Rebloom";
     const std::string controller_db = launch ? launch->controller_db : "";
+    const std::string textures = launch ? launch->textures : "";
+    const std::string dump = launch ? launch->dump : "";
 
     __android_log_print(ANDROID_LOG_INFO, "Rebloom", "SDL_main disc=%s data=%s touch=%s",
                         disc.c_str(), data.c_str(), touch.c_str());
@@ -94,6 +98,13 @@ extern "C" int SDL_main(int argc, char **argv) {
     if (deinterlace == "off") setenv("PS2_NO_DEINTERLACE", "1", 1);
     if (dedither == "1" && !shader.empty()) setenv("PS2_BLIT_SHADER", shader.c_str(), 1);
     if (!controller_db.empty()) setenv("SDL_GAMECONTROLLERCONFIG_FILE", controller_db.c_str(), 1);
+    if (!textures.empty()) {
+        setenv("PS2_TEX_OVERRIDE_DIR", textures.c_str(), 1);
+        // The pack was installed by the launcher, so every manifest entry applies even when the zip kept
+        // the author's file timestamps.
+        setenv("PS2_TEX_OVERRIDE_ALL", "1", 1);
+    }
+    if (!dump.empty()) setenv("PS2_DUMP_TEXTURES", dump.c_str(), 1);
 
     char *args[] = {
         const_cast<char *>("SakuraWarsV"),

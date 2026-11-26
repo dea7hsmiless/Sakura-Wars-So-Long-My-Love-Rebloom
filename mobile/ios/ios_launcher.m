@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <zlib.h>
 
 #import "ios_launcher.h"
 
@@ -56,6 +57,234 @@ static void SaveSettings(void) {
 static void Set(NSString *key, NSString *value) {
     g_settings[key] = value;
     SaveSettings();
+}
+
+// ---------------- texture packs ----------------
+//
+// A pack is a folder holding textures_index.tsv plus the PNGs it names. The launcher installs a .zip
+// into Documents/textures, puts the manifest at the pack root, and remembers only the folder name, so
+// moving the app's folder keeps packs working. The runtime wants the folder with the manifest in it.
+
+static NSString *const kPackManifest = @"textures_index.tsv";
+static NSString *const kPackNoManifest =
+    @"That .zip has no textures_index.tsv, so the game would ignore it.\n\n"
+    @"A texture pack is the manifest plus the PNGs it names. A folder of loose PNGs is not a pack, "
+    @"and no pack ships with Rebloom.";
+
+static NSString *TexturesDir(void) { return [GameData() stringByAppendingPathComponent:@"textures"]; }
+
+static BOOL IsDir(NSString *p) {
+    BOOL dir = NO;
+    return p && [NSFileManager.defaultManager fileExistsAtPath:p isDirectory:&dir] && dir;
+}
+
+// The folder holding textures_index.tsv, or nil.
+static NSString *ManifestRoot(NSString *dir) {
+    if (!IsDir(dir)) return nil;
+    for (NSString *sub in @[@"", @"assets_unpacked", @"mods"]) {
+        NSString *candidate = sub.length ? [dir stringByAppendingPathComponent:sub] : dir;
+        if (Exists([candidate stringByAppendingPathComponent:kPackManifest])) return candidate;
+    }
+    NSArray<NSString *> *children = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
+    for (NSString *child in [children sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *sub = [dir stringByAppendingPathComponent:child];
+        if (IsDir(sub) && Exists([sub stringByAppendingPathComponent:kPackManifest])) return sub;
+    }
+    return nil;
+}
+
+static NSString *ActivePack(void) {
+    NSString *value = Get(@"textures", @"");
+    if (!value.length) return nil;
+    return ManifestRoot([TexturesDir() stringByAppendingPathComponent:value]);
+}
+
+// Manifest lines whose PNG is really there. -1 when there is no manifest at all.
+static int PackTextureCount(NSString *root) {
+    if (!root) return -1;
+    NSString *raw = [NSString stringWithContentsOfFile:[root stringByAppendingPathComponent:kPackManifest]
+                                              encoding:NSUTF8StringEncoding error:nil];
+    if (!raw) return 0;
+    int count = 0;
+    for (NSString *line0 in [raw componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSString *line = [line0 stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (!line.length || [line hasPrefix:@"#"]) continue;
+        NSArray<NSString *> *fields = [line componentsSeparatedByString:@"\t"];
+        if (fields.count < 6) continue;
+        NSString *rel = [fields[5] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (Exists([root stringByAppendingPathComponent:rel])) ++count;
+    }
+    return count;
+}
+
+static NSString *SafePackName(NSString *name) {
+    NSCharacterSet *blocked = [NSCharacterSet characterSetWithCharactersInString:@"\\/:*?\"<>|"];
+    NSMutableString *clean = [NSMutableString string];
+    for (NSUInteger i = 0; i < name.length; ++i) {
+        unichar c = [name characterAtIndex:i];
+        unichar out = [blocked characterIsMember:c] ? (unichar)' ' : c;
+        [clean appendString:[NSString stringWithCharacters:&out length:1]];
+    }
+    NSString *text = [clean stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    while ([text hasSuffix:@"."]) text = [[text substringToIndex:text.length - 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (text.length > 60) text = [[text substringToIndex:60] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    return text.length ? text : @"texture pack";
+}
+
+// Little-endian readers over a byte buffer.
+static uint16_t LE16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static uint32_t LE32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+// Inflates one ZIP entry into `out`. ZIP method 8 is a raw deflate stream (RFC 1951), not the
+// zlib-wrapped one uncompress() expects, so inflate is told to skip the header (-15).
+static BOOL UnpackEntry(const uint8_t *data, NSUInteger length, uint16_t method,
+                        uint32_t packed, uint32_t unpacked, NSMutableData *out) {
+    if (packed > length) return NO;
+    if (method == 0) {
+        [out appendBytes:data length:packed];
+        return YES;
+    }
+    if (method != 8) return NO;
+    z_stream stream;
+    memset(&stream, 0, sizeof stream);
+    if (inflateInit2(&stream, -15) != Z_OK) return NO;
+    stream.next_in = (Bytef *)data;
+    stream.avail_in = packed;
+    // `unpacked` is right for anything a normal zip writer produced; a zip that streamed the entry can
+    // leave it 0, so the buffer grows until inflate is satisfied.
+    NSUInteger room = unpacked ? (NSUInteger)unpacked + 64 : (NSUInteger)packed * 4 + 4096;
+    BOOL ok = NO;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        NSMutableData *grown = [NSMutableData dataWithLength:room];
+        if (attempt > 0) inflateReset(&stream);   // start the stream over in the bigger buffer
+        stream.next_out = (Bytef *)grown.mutableBytes;
+        stream.avail_out = (uInt)room;
+        stream.next_in = (Bytef *)data;
+        stream.avail_in = packed;
+        int zr = inflate(&stream, Z_FINISH);
+        if (zr == Z_STREAM_END) {
+            [out appendBytes:grown.bytes length:(NSUInteger)stream.total_out];
+            ok = YES;
+            break;
+        }
+        if (zr != Z_BUF_ERROR && zr != Z_OK) break;
+        room *= 4;
+        if (room > ((NSUInteger)512 << 20)) break;   // an entry this large is a bad archive
+    }
+    inflateEnd(&stream);
+    return ok;
+}
+
+// Extracts a .zip into `target`. Never writes outside it. Returns nil on success, else why.
+static NSString *UnzipInto(NSData *zip, NSString *target) {
+    const uint8_t *base = zip.bytes;
+    NSUInteger length = zip.length;
+    if (length < 22) return @"That .zip is empty or truncated.";
+    // The end-of-central-directory record sits in the last 64 KiB, after an optional comment.
+    NSUInteger floor = length > 65557 ? length - 65557 : 0;
+    NSInteger eocd = -1;
+    for (NSInteger i = (NSInteger)length - 22; i >= (NSInteger)floor; --i)
+        if (LE32(base + i) == 0x06054b50u) { eocd = i; break; }
+    if (eocd < 0) return @"That .zip is not readable (no central directory).";
+
+    uint16_t entries = LE16(base + eocd + 10);
+    uint32_t directory = LE32(base + eocd + 16);
+    if (directory >= length) return @"That .zip is not readable (bad central directory).";
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *root = [target stringByAppendingString:@"/"];
+    NSUInteger at = directory;
+    for (uint16_t n = 0; n < entries; ++n) {
+        if (at + 46 > length || LE32(base + at) != 0x02014b50u) return @"That .zip is not readable (bad entry).";
+        uint16_t method = LE16(base + at + 10);
+        uint32_t packed = LE32(base + at + 20);
+        uint32_t unpacked = LE32(base + at + 24);
+        uint16_t nameLen = LE16(base + at + 28);
+        uint16_t extraLen = LE16(base + at + 30);
+        uint16_t commentLen = LE16(base + at + 32);
+        uint32_t local = LE32(base + at + 42);
+        if (at + 46 + nameLen > length) return @"That .zip is not readable (bad name).";
+        NSString *name = [[NSString alloc] initWithBytes:base + at + 46 length:nameLen encoding:NSUTF8StringEncoding];
+        at += 46u + nameLen + extraLen + commentLen;
+        if (!name.length || [name hasSuffix:@"/"]) continue;
+        if ([name hasPrefix:@"/"] || [name containsString:@"\\"]) continue;   // never escape the pack
+        BOOL escapes = NO;
+        for (NSString *part in [name componentsSeparatedByString:@"/"])
+            if ([part isEqualToString:@".."]) { escapes = YES; break; }
+        if (escapes) continue;
+
+        if (local + 30 > length || LE32(base + local) != 0x04034b50u) continue;
+        uint16_t localName = LE16(base + local + 26);
+        uint16_t localExtra = LE16(base + local + 28);
+        NSUInteger start = local + 30u + localName + localExtra;
+        if (start + packed > length) continue;
+
+        NSMutableData *content = [NSMutableData data];
+        if (!UnpackEntry(base + start, length - start, method, packed, unpacked, content)) continue;
+        NSString *path = [target stringByAppendingPathComponent:name];
+        if (![path hasPrefix:root]) continue;
+        [fm createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [content writeToFile:path atomically:NO];
+    }
+    return nil;
+}
+
+static void RemoveTree(NSString *path) {
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+}
+
+// Installs a .zip at `url` into Documents/textures. Returns the pack folder, or nil with *why set.
+static NSString *InstallPack(NSURL *url, NSString **why) {
+    *why = @"";
+    NSString *name = url.lastPathComponent;
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSData *zip = [NSData dataWithContentsOfURL:url];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    if (!zip.length) {
+        *why = @"That file could not be read.";
+        return nil;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *packs = TexturesDir();
+    [fm createDirectoryAtPath:packs withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *staging = [packs stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".incoming-%08x", arc4random()]];
+    RemoveTree(staging);
+    [fm createDirectoryAtPath:staging withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSString *problem = UnzipInto(zip, staging);
+    NSString *manifest = ManifestRoot(staging);
+    if (problem || !manifest) {
+        RemoveTree(staging);
+        *why = problem.length ? problem : kPackNoManifest;
+        return nil;
+    }
+    if (![manifest isEqualToString:staging]) {
+        NSString *flat = [packs stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".flat-%08x", arc4random()]];
+        RemoveTree(flat);
+        [fm copyItemAtPath:manifest toPath:flat error:nil];
+        RemoveTree(staging);
+        staging = flat;
+    }
+    NSString *base = SafePackName(name.stringByDeletingPathExtension.length ? name.stringByDeletingPathExtension : name);
+    NSString *target = [packs stringByAppendingPathComponent:base];
+    int n = 2;
+    while (Exists(target)) target = [packs stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"%@ (%d)", base, n++]];
+    if (![fm moveItemAtPath:staging toPath:target error:nil]) {
+        RemoveTree(staging);
+        *why = @"The pack could not be stored. Check free space and try again.";
+        return nil;
+    }
+    if (!ManifestRoot(target)) {
+        RemoveTree(target);
+        *why = kPackNoManifest;
+        return nil;
+    }
+    return target;
 }
 
 static NSString *NameLanguage(NSString *path) {
@@ -173,10 +402,16 @@ static NSString *NextOpacity(NSString *value) {
 @property(nonatomic, strong) UISegmentedControl *language;
 @property(nonatomic, strong) UIProgressView *progress;
 @property(nonatomic, strong) NSURL *pendingISO;
+@property(nonatomic, strong) NSURL *pendingPack;
+@property(nonatomic, copy) NSArray<NSString *> *otherPacks;
 @property(nonatomic) BOOL done;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL busy;
 - (void)acceptISO:(NSURL *)url;
+- (void)acceptPack:(NSURL *)url;
+- (void)packChosen:(UIButton *)sender;
+- (void)dumpTextures;
+- (void)startDump;
 @end
 
 static __weak RebloomLauncher *g_active;
@@ -568,8 +803,7 @@ void ios_launcher_receive_url(void *nsurl) {
 }
 
 - (void)pageSettings {
-    [self head:@"Settings" subtitle:@"Changes apply on the next game launch."];
-    UIView *display = [self card];
+    [self head:@"Settings" subtitle:@"Changes apply on the next game launch."];    UIView *display = [self card];
     UIStackView *d = [self cardStack:display spacing:10];
     [d addArrangedSubview:[self label:@"DISPLAY" size:10 bold:YES color:RGB(0xF5A9C1)]];
     self.aspect = [self button:@"" action:@selector(toggleAspect) primary:NO];
@@ -616,6 +850,117 @@ void ios_launcher_receive_url(void *nsurl) {
     [a addArrangedSubview:[self label:@"Removes logs, states and translated-code caches. Memory cards are kept."
         size:10 bold:NO color:RGB(0xE3BDCD)]];
     [self.stack addArrangedSubview:advanced];
+
+    UIView *packs = [self card];
+    UIStackView *p = [self cardStack:packs spacing:8];
+    [p addArrangedSubview:[self label:@"TEXTURE PACK" size:10 bold:YES color:RGB(0xF5A9C1)]];
+    NSString *active = ActivePack();
+    int count = PackTextureCount(active);
+    NSString *note;
+    if (!active) {
+        note = Get(@"textures", @"").length
+            ? @"The selected pack has no textures_index.tsv, so the game would ignore it."
+            : @"No pack installed. A pack is a .zip that contains textures_index.tsv; a folder of loose PNGs "
+              @"is ignored, and no pack ships with Rebloom.";
+    } else if (count <= 0) {
+        note = @"That pack's textures_index.tsv lists no PNG that is there. Install it again, or turn it off.";
+    } else {
+        note = [NSString stringWithFormat:@"%d replacement textures ready.\n%@", count, active];
+    }
+    [p addArrangedSubview:[self label:note size:11 bold:NO color:(active && count > 0) ? RGB(0xFFF4EF) : RGB(0xE3BDCD)]];
+    [p addArrangedSubview:[self button:@"Install .zip..." action:@selector(choosePack) primary:YES]];
+    [p addArrangedSubview:[self button:@"Game's own (none)" action:@selector(clearPack) primary:NO]];
+    // With more than one pack installed, offer the switch without going through the picker again.
+    NSString *packsRoot = TexturesDir();
+    NSString *current = Get(@"textures", @"");
+    NSArray<NSString *> *entries = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:packsRoot error:nil]
+        sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray<NSString *> *others = [NSMutableArray array];
+    for (NSString *entry in entries) {
+        if ([entry hasPrefix:@"."]) continue;
+        NSString *path = [packsRoot stringByAppendingPathComponent:entry];
+        if (!IsDir(path) || !ManifestRoot(path)) continue;
+        if ([entry isEqualToString:current]) continue;
+        [others addObject:entry];
+    }
+    self.otherPacks = others;
+    for (NSUInteger i = 0; i < others.count; ++i) {
+        UIButton *b = [self button:others[i] action:@selector(packChosen:) primary:NO];
+        b.tag = (NSInteger)i;
+        [p addArrangedSubview:b];
+    }
+    if (active) [p addArrangedSubview:[self button:@"Remove pack" action:@selector(removePack) primary:NO]];
+    [p addArrangedSubview:[self button:@"Make a pack..." action:@selector(dumpTextures) primary:NO]];
+    [p addArrangedSubview:[self label:@"Make a pack plays the game once and writes every texture it sees into "
+        @"game-data/texture-dump, which you can then edit and install. Extracted textures are the game's art."
+        size:10 bold:NO color:RGB(0xE3BDCD)]];
+    [self.stack addArrangedSubview:packs];
+}
+
+- (void)packChosen:(UIButton *)sender {
+    NSInteger at = sender.tag;
+    if (at < 0 || at >= (NSInteger)self.otherPacks.count) return;
+    Set(@"textures", self.otherPacks[(NSUInteger)at]);
+    [self render];
+}
+
+// Starts the game with the dump on. The dump is written while the game runs, so nothing has to survive
+// the game being closed.
+- (void)dumpTextures {
+    NSString *disc = DiscFor(Language());
+    if (!disc) { [self alert:@"Import a disc first: the dump is made by playing the game."]; return; }
+    NSString *folder = [GameData() stringByAppendingPathComponent:@"texture-dump"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm createDirectoryAtPath:[folder stringByAppendingPathComponent:@"tex"]
+  withIntermediateDirectories:YES attributes:nil error:nil];
+    NSArray *existing = [fm contentsOfDirectoryAtPath:[folder stringByAppendingPathComponent:@"tex"] error:nil];
+    if (existing.count > 0) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Make a texture pack"
+            message:[NSString stringWithFormat:@"There is already a dump in\n%@\n\nAdd to it? Existing PNGs are kept.", folder]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Add to it" style:UIAlertActionStyleDefault
+                                              handler:^(UIAlertAction *action) { [self startDump]; }]];
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
+    [self startDump];
+}
+
+- (void)startDump {
+    NSString *disc = DiscFor(Language());
+    if (!disc) return;
+    NSString *data = GameData();
+    [NSFileManager.defaultManager createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *memcard = [data stringByAppendingPathComponent:([Language() isEqual:@"jp"] ? @"play-japanese.ps2" : @"play-english.ps2")];
+    g_arguments = [NSMutableArray arrayWithObjects:
+        @"SakuraWarsV", @"--disc", disc, @"--game-dir", data, @"--memcard", memcard, @"--window", nil];
+
+    setenv("PS2_LOOK", Get(@"look", @"1").UTF8String, 1);
+    setenv("PS2_ASPECT", Get(@"aspect", @"16:9").UTF8String, 1);
+    setenv("PS2_PRESENT_MODE", "fifo", 1);
+    setenv("PS2_WINDOW_TITLE", "Sakura Wars V: So Long, My Love - Rebloom", 1);
+    setenv("REBLOOM_TOUCH", [Get(@"touch", @"1") isEqual:@"1"] ? "1" : "0", 1);
+    setenv("REBLOOM_TAP", [Get(@"tap_advance", @"1") isEqual:@"1"] ? "1" : "0", 1);
+    setenv("REBLOOM_TOUCH_HAPTICS", [Get(@"haptics", @"1") isEqual:@"1"] ? "1" : "0", 1);
+    setenv("REBLOOM_TOUCH_STICK_HAPTICS", [Get(@"stick_haptics", @"1") isEqual:@"1"] ? "1" : "0", 1);
+    setenv("REBLOOM_TOUCH_COLOR", Get(@"touch_color", @"#F5A9C1").UTF8String, 1);
+    setenv("REBLOOM_TOUCH_OPACITY", Get(@"touch_opacity", @"0.7").UTF8String, 1);
+    NSString *db = [NSBundle.mainBundle pathForResource:@"gamecontrollerdb" ofType:@"txt"];
+    if (db.length) setenv("SDL_GAMECONTROLLERCONFIG_FILE", db.fileSystemRepresentation, 1);
+    if ([Get(@"deinterlace", @"off") isEqual:@"off"]) setenv("PS2_NO_DEINTERLACE", "1", 1);
+    NSString *scale = Get(@"scale", @"1");
+    if (scale.length) setenv("PS2_SCALE", scale.UTF8String, 1);
+    if ([Get(@"dedither", @"1") isEqual:@"1"] && Exists(ShaderPath()))
+        setenv("PS2_BLIT_SHADER", ShaderPath().fileSystemRepresentation, 1);
+    // The dump wins over any installed pack: a pack must not be dumped over itself.
+    unsetenv("PS2_TEX_OVERRIDE_DIR");
+    unsetenv("PS2_TEX_OVERRIDE_ALL");
+    setenv("PS2_DUMP_TEXTURES",
+           [GameData() stringByAppendingPathComponent:@"texture-dump"].fileSystemRepresentation, 1);
+    [UIApplication sharedApplication].idleTimerDisabled = YES;
+    self.started = YES;
+    self.done = YES;
 }
 
 - (void)pageSupport {
@@ -751,8 +1096,60 @@ void ios_launcher_receive_url(void *nsurl) {
     picker.allowsMultipleSelection = NO;
     [self presentViewController:picker animated:YES completion:nil];
 }
+- (void)choosePack {
+    UTType *type = [UTType typeWithFilenameExtension:@"zip"] ?: UTTypeData;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[type] asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    [self acceptISO:urls.firstObject];
+    NSURL *url = urls.firstObject;
+    if ([url.pathExtension.lowercaseString isEqual:@"zip"]) [self acceptPack:url];
+    else [self acceptISO:url];
+}
+- (void)acceptPack:(NSURL *)url {
+    if (!url || ![url.pathExtension.lowercaseString isEqual:@"zip"]) {
+        [self alert:@"Choose a texture pack .zip."];
+        return;
+    }
+    if (self.busy) return;
+    self.busy = YES;
+    self.status.text = [NSString stringWithFormat:@"Installing %@...", url.lastPathComponent];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSString *why = @"";
+            NSString *installed = InstallPack(url, &why);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.busy = NO;
+                if (installed) {
+                    Set(@"textures", installed.lastPathComponent);
+                    self.status.text = [NSString stringWithFormat:@"Installed %@", installed.lastPathComponent];
+                } else {
+                    [self alert:why.length ? why : @"That pack could not be read."];
+                }
+                [self render];
+            });
+        }
+    });
+}
+- (void)clearPack {
+    Set(@"textures", @"");
+    [self render];
+}
+- (void)removePack {
+    NSString *active = ActivePack();
+    if (!active) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Texture pack"
+        message:[NSString stringWithFormat:@"Remove \"%@\"?\n\n%@", Get(@"textures", @""), active]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Keep" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Remove" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        Set(@"textures", @"");
+        RemoveTree(active);
+        [self render];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 - (void)acceptISO:(NSURL *)url {
     if (!url || ![url.pathExtension.lowercaseString isEqual:@"iso"]) {
@@ -879,6 +1276,13 @@ void ios_launcher_receive_url(void *nsurl) {
     if (scale.length) setenv("PS2_SCALE", scale.UTF8String, 1);
     if ([Get(@"dedither", @"1") isEqual:@"1"] && Exists(ShaderPath()))
         setenv("PS2_BLIT_SHADER", ShaderPath().fileSystemRepresentation, 1);
+    NSString *pack = ActivePack();
+    if (pack.length) {
+        setenv("PS2_TEX_OVERRIDE_DIR", pack.fileSystemRepresentation, 1);
+        // Installed by the launcher, so every manifest entry applies even when the zip kept the
+        // author's file timestamps.
+        setenv("PS2_TEX_OVERRIDE_ALL", "1", 1);
+    }
     [UIApplication sharedApplication].idleTimerDisabled = YES;
     self.started = YES;
     self.done = YES;

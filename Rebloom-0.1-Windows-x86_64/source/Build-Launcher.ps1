@@ -34,7 +34,7 @@ if (-not $ShortcutsOnly) {
     if (Test-Path -LiteralPath $manifest) { $manifestArg = @("/win32manifest:$manifest") }
 
     & $compiler /nologo /target:winexe /platform:x64 /optimize+ /debug- /codepage:65001 @iconArg @manifestArg `
-        /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+        /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll `
         "/out:$candidate" $source
     if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed.' }
 

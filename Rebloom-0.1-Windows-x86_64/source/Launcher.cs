@@ -15,6 +15,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -935,15 +936,25 @@ namespace SakuraLauncher
             DragEnter += delegate(object sender, DragEventArgs e)
             {
                 string[] files = e.Data.GetDataPresent(DataFormats.FileDrop) ? (string[])e.Data.GetData(DataFormats.FileDrop) : null;
-                e.Effect = files != null && files.Length == 1 && files[0].EndsWith(".iso", StringComparison.OrdinalIgnoreCase)
-                    ? DragDropEffects.Copy : DragDropEffects.None;
+                if (files == null || files.Length != 1) { e.Effect = DragDropEffects.None; return; }
+                bool iso = files[0].EndsWith(".iso", StringComparison.OrdinalIgnoreCase);
+                bool pack = IsPackArchive(files[0]) && page == "Settings";
+                e.Effect = iso || pack ? DragDropEffects.Copy : DragDropEffects.None;
             };
             DragDrop += delegate(object sender, DragEventArgs e)
             {
                 string[] files = e.Data.GetDataPresent(DataFormats.FileDrop) ? (string[])e.Data.GetData(DataFormats.FileDrop) : null;
-                if (files == null || files.Length != 1 || !files[0].EndsWith(".iso", StringComparison.OrdinalIgnoreCase)) return;
-                ShowSetup();
-                ImportFrom(files[0]);
+                if (files == null || files.Length != 1) return;
+                if (files[0].EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowSetup();
+                    ImportFrom(files[0]);
+                    return;
+                }
+                // A .zip dropped on Settings is a texture pack; anywhere else the drop is refused, so a stray archive
+                // cannot install something without the user seeing the page it landed on.
+                if (IsPackArchive(files[0]) && page == "Settings")
+                    InstallPackChosen(delegate { return InstallPackFromArchive(files[0]); });
             };
 
             TableLayoutPanel shell = new TableLayoutPanel();
@@ -1750,6 +1761,426 @@ namespace SakuraLauncher
             card.Controls.Add(browse);
         }
 
+        // ---------- texture packs ----------
+        //
+        // A pack is a folder with textures_index.tsv in it, plus the PNGs the manifest names. The launcher owns the
+        // install: an archive (.zip, .7z, .rar) or a folder is checked, normalised so the manifest or the .dds files sit at
+        // stateDir\textures. The ini keeps only the folder name, so moving the whole install keeps packs working.
+
+        string PacksDir { get { return Path.Combine(stateDir, "textures"); } }
+        string packError = "";
+
+        // Where textures_index.tsv is, or null. The runtime looks for the manifest in the folder it is given, so the
+        // launcher must pass this folder, not the pack's parent.
+        static string ManifestRoot(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            string[] known = { "", "assets_unpacked", "mods" };
+            foreach (string sub in known)
+            {
+                string candidate = sub.Length == 0 ? dir : Path.Combine(dir, sub);
+                if (File.Exists(Path.Combine(candidate, "textures_index.tsv"))) return candidate;
+            }
+            try
+            {
+                foreach (string sub in Directory.GetDirectories(dir))
+                    if (File.Exists(Path.Combine(sub, "textures_index.tsv"))) return sub;
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        // A PCSX2 pack is a folder of .dds files named <TEX0Hash>-<CLUTHash>-...-<bits>.dds, with no manifest.
+        // The runtime reads that folder directly. Both the folder itself and the usual PCSX2 layout
+        // (textures/replacements) are accepted, so an unzipped PCSX2 pack works without rearranging it.
+        static string Pcsx2Root(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            string[] known = { "", "replacements", @"textures\replacements", "textures" };
+            foreach (string sub in known)
+            {
+                string candidate = sub.Length == 0 ? dir : Path.Combine(dir, sub);
+                if (CountDds(candidate) > 0) return candidate;
+            }
+            try
+            {
+                foreach (string sub in Directory.GetDirectories(dir))
+                    if (CountDds(sub) > 0) return sub;
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        // How many .dds files sit directly in a folder. Stops at the first few: one is enough to tell a pack from
+        // something else, and a 50,000-file pack should not be counted twice.
+        static int CountDds(string dir)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return 0;
+                int n = 0;
+                foreach (string file in Directory.GetFiles(dir, "*.dds")) if (++n >= 1) return n;
+            }
+            catch (Exception) { }
+            return 0;
+        }
+
+        // Total .dds files, for the pack card's description only (a full count of a real pack takes a moment).
+        static int PackDdsCount(string root)
+        {
+            try { return Directory.Exists(root) ? Directory.GetFiles(root, "*.dds").Length : 0; }
+            catch (Exception) { return 0; }
+        }
+
+        // How many manifest lines point at a PNG that is really there. -1 when there is no manifest at all.
+        static int PackTextureCount(string manifestRoot)
+        {
+            if (manifestRoot == null) return -1;
+            int count = 0;
+            try
+            {
+                foreach (string line in File.ReadAllLines(Path.Combine(manifestRoot, "textures_index.tsv")))
+                {
+                    string text = line.Trim();
+                    if (text.Length == 0 || text[0] == '#') continue;
+                    string[] fields = text.Split('\t');
+                    if (fields.Length < 6) continue;
+                    if (File.Exists(Path.Combine(manifestRoot, fields[5].Trim()))) ++count;
+                }
+            }
+            catch (Exception) { }
+            return count;
+        }
+
+        static void CopyFolder(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (string file in Directory.GetFiles(from))
+                File.Copy(file, Path.Combine(to, Path.GetFileName(file)), true);
+            foreach (string dir in Directory.GetDirectories(from))
+                CopyFolder(dir, Path.Combine(to, Path.GetFileName(dir)));
+        }
+
+        static void DeleteFolder(string dir)
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+            catch (Exception) { }
+        }
+
+        static string SafePackName(string name)
+        {
+            StringBuilder text = new StringBuilder();
+            foreach (char c in (name ?? "").Trim())
+                text.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), c) >= 0 ? ' ' : c);
+            string clean = text.ToString().Trim().TrimEnd('.');
+            if (clean.Length > 60) clean = clean.Substring(0, 60).Trim();
+            return clean.Length == 0 ? "texture pack" : clean;
+        }
+
+        // The folder under PacksDir the selection names, or null when it is not an installed pack.
+        string InstalledPackDir(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            try
+            {
+                string root = Path.GetFullPath(PacksDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string candidate = Path.IsPathRooted(value)
+                    ? Path.GetFullPath(value)
+                    : Path.GetFullPath(Path.Combine(PacksDir, value));
+                if (!candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
+                return Directory.Exists(candidate) ? candidate : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        // The manifest folder of the active pack, or null.
+        string ActivePack()
+        {
+            string value = Get("textures", "");
+            if (value.Length == 0) return null;
+            string root = ManifestRoot(Path.Combine(PacksDir, value));
+            if (root != null) return root;
+            return ManifestRoot(ResolvedPath(value));
+        }
+
+        // The active pack's folder when it is a PCSX2 pack (a folder of .dds), or null.
+        string ActivePcsx2Pack()
+        {
+            string value = Get("textures", "");
+            if (value.Length == 0) return null;
+            string root = Pcsx2Root(Path.Combine(PacksDir, value));
+            if (root != null) return root;
+            return Pcsx2Root(ResolvedPath(value));
+        }
+
+        void FillPackChooser(ComboBox box)
+        {
+            List<string> values = new List<string>();
+            box.Items.Clear();
+            box.Items.Add("Game's own (none)");
+            values.Add("");
+            try
+            {
+                if (Directory.Exists(PacksDir))
+                {
+                    List<string> dirs = new List<string>(Directory.GetDirectories(PacksDir));
+                    dirs.Sort(StringComparer.OrdinalIgnoreCase);
+                    foreach (string dir in dirs)
+                    {
+                        string name = Path.GetFileName(dir);
+                        if (name.StartsWith(".")) continue;
+                        if (ManifestRoot(dir) == null) continue;
+                        box.Items.Add(name);
+                        values.Add(name);
+                    }
+                }
+            }
+            catch (Exception) { }
+            string current = Get("textures", "");
+            int index = 0;
+            for (int i = 1; i < values.Count; i++)
+                if (string.Equals(values[i], current, StringComparison.OrdinalIgnoreCase)) { index = i; break; }
+            if (index == 0 && current.Length > 0)
+            {
+                box.Items.Add("Custom: " + current);
+                values.Add(current);
+                index = values.Count - 1;
+            }
+            box.Tag = values;
+            box.SelectedIndex = index;
+        }
+
+        // Moves a checked staging folder into PacksDir under a free name. A manifest or a PCSX2 .dds pack always ends
+        // up at the root of the stored folder.
+        string PlacePack(string staging, string name)
+        {
+            string manifest = ManifestRoot(staging);
+            if (manifest == null)
+            {
+                // Not a manifest pack: accept it when it is a PCSX2 pack of .dds files instead.
+                string dds = Pcsx2Root(staging);
+                if (dds == null)
+                {
+                    DeleteFolder(staging);
+                    return null;
+                }
+                manifest = dds;
+            }
+            if (!string.Equals(Path.GetFullPath(manifest), Path.GetFullPath(staging), StringComparison.OrdinalIgnoreCase))
+            {
+                string flat = staging + "-root";
+                try
+                {
+                    CopyFolder(manifest, flat);
+                    DeleteFolder(staging);
+                    staging = flat;
+                }
+                catch (Exception ex)
+                {
+                    DeleteFolder(flat);
+                    DeleteFolder(staging);
+                    packError = "The pack could not be unpacked: " + ex.Message;
+                    return null;
+                }
+            }
+            try
+            {
+                Directory.CreateDirectory(PacksDir);
+                string clean = SafePackName(name);
+                string target = Path.Combine(PacksDir, clean);
+                int n = 2;
+                while (Directory.Exists(target)) target = Path.Combine(PacksDir, clean + " (" + n++ + ")");
+                Directory.Move(staging, target);
+                return target;
+            }
+            catch (Exception ex)
+            {
+                DeleteFolder(staging);
+                packError = "The pack could not be stored: " + ex.Message;
+                return null;
+            }
+        }
+
+        // Extracts an archive into `staging` using the tar.exe Windows ships (bsdtar/libarchive), which reads .zip,
+        // .7z and .rar without any third-party library. Returns "" on success or a message on failure.
+        static string ExtractArchive(string archive, string staging)
+        {
+            string tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+            if (!File.Exists(tar)) return "Windows' tar.exe is missing, so .7z and .rar packs cannot be opened.";
+            ProcessStartInfo psi = new ProcessStartInfo(tar);
+            psi.Arguments = "-x -f \"" + archive + "\" -C \"" + staging + "\"";
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardError = true;
+            psi.RedirectStandardOutput = true;
+            try
+            {
+                using (Process p = Process.Start(psi))
+                {
+                    string err = p.StandardError.ReadToEnd();
+                    p.StandardOutput.ReadToEnd();
+                    p.WaitForExit();
+                    if (p.ExitCode != 0)
+                        return (err.Length > 0 ? err.Trim() : "the archive could not be read (tar exit " + p.ExitCode + ")");
+                }
+            }
+            catch (Exception ex) { return ex.Message; }
+            return "";
+        }
+
+        static readonly string[] PackArchiveExts = { ".zip", ".7z", ".rar", ".tar", ".tar.gz", ".tgz" };
+
+        static bool IsPackArchive(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string name = Path.GetFileName(path).ToLowerInvariant();
+            foreach (string ext in PackArchiveExts)
+                if (name.EndsWith(ext, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        string InstallPackFromArchive(string archivePath)
+        {
+            packError = "";
+            string staging = Path.Combine(PacksDir, ".incoming-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(staging);
+                string failure = ExtractArchive(Path.GetFullPath(archivePath), staging);
+                if (failure.Length > 0)
+                {
+                    DeleteFolder(staging);
+                    packError = "That archive could not be opened: " + failure;
+                    return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                DeleteFolder(staging);
+                packError = "That archive could not be opened: " + ex.Message;
+                return null;
+            }
+            // A CMPX2 pack of plain .dds files, or a manifest pack: both are accepted here.
+            string placed = PlacePack(staging, Path.GetFileNameWithoutExtension(archivePath));
+            if (placed == null && packError.Length == 0)
+                packError = "That archive holds neither textures_index.tsv nor a folder of .dds textures, so the "
+                          + "game would ignore it.\n\nA texture pack is either the manifest plus the PNGs it names, or "
+                          + "a PCSX2 pack of .dds files. A folder of loose PNGs is not a pack, and no pack ships with Rebloom.";
+            return placed;
+        }
+
+        string InstallPackFromFolder(string folder)
+        {
+            packError = "";
+            string full;
+            try { full = Path.GetFullPath(folder); }
+            catch (Exception) { full = folder; }
+            if (ManifestRoot(full) == null && Pcsx2Root(full) == null)
+            {
+                packError = "That folder has no textures_index.tsv and no .dds textures, so the game would ignore it.\n\n"
+                          + "A texture pack is either the manifest plus the PNGs it names, or a PCSX2 pack of .dds files. "
+                          + "A folder of loose PNGs is not a pack, and no pack ships with Rebloom.";
+                return null;
+            }
+            string installed = InstalledPackDir(full);
+            if (installed != null) return installed;   // already one of ours: select it, do not copy it onto itself
+            string staging = Path.Combine(PacksDir, ".incoming-" + Guid.NewGuid().ToString("N"));
+            try { CopyFolder(full, staging); }
+            catch (Exception ex)
+            {
+                DeleteFolder(staging);
+                packError = "That folder could not be copied: " + ex.Message;
+                return null;
+            }
+            return PlacePack(staging, new DirectoryInfo(full).Name);
+        }
+
+        // Settings -> Graphics -> Make a pack: start the game once with PS2_DUMP_TEXTURES set, in a folder the
+        // player can then edit. The dump is written while the game runs, so this needs no exit hook.
+        void DumpTextures()
+        {
+            if (job != null && !job.HasExited)
+            {
+                MessageBox.Show(this, "The game is already running.", "Sakura Wars");
+                return;
+            }
+            if (DiscForLanguage.Length == 0)
+            {
+                MessageBox.Show(this, "Choose a disc image first; the dump is made by playing the game.",
+                                "Make a texture pack", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string folder = Path.Combine(stateDir, "texture-dump");
+            try { Directory.CreateDirectory(folder); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Make a texture pack", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            if (Directory.Exists(Path.Combine(folder, "tex")) &&
+                Directory.GetFiles(Path.Combine(folder, "tex"), "*.png").Length > 0 &&
+                MessageBox.Show(this, "There is already a dump in\n" + folder + "\n\nAdd to it? Existing PNGs are kept.",
+                                "Make a texture pack", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = Runner;
+            psi.Arguments = string.Join(" ", LaunchArgs().ToArray());
+            psi.WorkingDirectory = Root;
+            psi.UseShellExecute = false;
+            ApplyEnvironment(psi);
+            psi.EnvironmentVariables["PS2_DUMP_TEXTURES"] = folder;
+            // The pack being applied must not be dumped over itself.
+            psi.EnvironmentVariables.Remove("PS2_TEX_OVERRIDE_DIR");
+            psi.EnvironmentVariables.Remove("PS2_TEX_OVERRIDE_ALL");
+            psi.EnvironmentVariables.Remove("PS2_TEX_PACK");
+            try
+            {
+                job = Process.Start(psi);
+                Append("dumping textures to " + folder);
+                Append("play to the art you want to redo, then close the game");
+                MessageBox.Show(this, "The game is starting. Play to the art you want to redo, then close it.\n\n"
+                                    + "Textures are written to:\n" + folder + "\n\n"
+                                    + "When you are done, use Install pack... or Add folder... on that folder.",
+                                "Make a texture pack", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ShowHome();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Make a texture pack", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        void InstallPackChosen(Func<string> install)        {
+            string installed = install();
+            if (installed == null)
+            {
+                MessageBox.Show(this, packError.Length > 0 ? packError : "That pack could not be read.", "Texture pack",
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Set("textures", Path.GetFileName(installed));
+            Append("texture pack installed: " + installed);
+            ShowSettingsFor("Graphics");
+        }
+
+        // --install-pack: the same path the Settings page uses, without a window. Prints the installed folder
+        // and returns 0, or prints the reason and returns 1.
+        internal string InstallPack(string source)
+        {
+            if (Directory.Exists(source)) return InstallPackFromFolder(source);
+            if (File.Exists(source)) return InstallPackFromArchive(source);
+            packError = "That pack is not there: " + source;
+            return null;
+        }
+
+        internal string PackError { get { return packError; } }
+
+        internal void SelectPack(string installed)
+        {
+            if (installed != null) Set("textures", Path.GetFileName(installed));
+        }
+
         void ShowSettings(string cat)
         {
             category = cat;
@@ -1774,7 +2205,7 @@ namespace SakuraLauncher
             // A row spans 760 px at most: past that the label and its stepper drift so far apart that the row reads as
             // two unrelated things, which is what happened at 1920 px wide.
             card.SetBounds(228, 140, Math.Min(760, Math.Max(560, content.Width - 264)),
-                cat == "Display" ? 540 : 460);
+                cat == "Display" ? 540 : cat == "Graphics" ? 566 : 460);
             card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             p.Controls.Add(card);
 
@@ -1819,34 +2250,110 @@ namespace SakuraLauncher
                 ButtonAt(card, "Performance preset", 24, 350, 210, delegate { ApplyGraphicsPreset(false); }, false);
                 ButtonAt(card, "Quality preset", 250, 350, 190, delegate { ApplyGraphicsPreset(true); }, false);
 
-                Label texLabel = LabelAt("HD textures", 9.5f, false);
-                texLabel.SetBounds(24, 408, 150, 24);
+                Label texLabel = LabelAt("Texture pack", 10f, false);
+                texLabel.SetBounds(24, 400, 150, 24);
                 card.Controls.Add(texLabel);
-                TextBox texBox = new TextBox();
-                texBox.Text = Get("textures", "");
-                texBox.SetBounds(180, 406, Math.Max(180, card.Width - 310), 26);
-                texBox.BackColor = Palette.Field;
-                texBox.ForeColor = Palette.Ink;
-                texBox.BorderStyle = BorderStyle.FixedSingle;
-                texBox.Font = new Font("Consolas", 9f);
-                texBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-                texBox.TextChanged += delegate { Set("textures", texBox.Text); };
-                card.Controls.Add(texBox);
-                RoundButton texBrowse = new RoundButton();
-                texBrowse.Text = "Browse";
-                texBrowse.SetBounds(card.Width - 112, 404, 88, 30);
-                texBrowse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-                texBrowse.Click += delegate
+
+                ComboBox packBox = new ComboBox();
+                packBox.DropDownStyle = ComboBoxStyle.DropDownList;
+                packBox.FlatStyle = FlatStyle.Flat;
+                packBox.BackColor = Palette.Field;
+                packBox.ForeColor = Palette.Ink;
+                packBox.Font = new Font("Segoe UI", 9.5f);
+                packBox.SetBounds(180, 396, Math.Max(180, card.Width - 310), 26);
+                packBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                card.Controls.Add(packBox);
+
+                Label packNote = LabelAt("", 9f, false);
+                packNote.ForeColor = Palette.Muted;
+                packNote.SetBounds(24, 430, Math.Max(360, card.Width - 48), 46);
+                packNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                card.Controls.Add(packNote);
+
+                bool fillingPacks = false;
+                Action refreshPacks = null;
+                refreshPacks = delegate
                 {
-                    FolderBrowserDialog pick = new FolderBrowserDialog();
-                    pick.Description = "Folder with PNG texture overrides (optional; no pack is included)";
-                    if (pick.ShowDialog(this) == DialogResult.OK)
+                    fillingPacks = true;
+                    FillPackChooser(packBox);
+                    fillingPacks = false;
+                    string root = ActivePack();
+                    int count = PackTextureCount(root);
+                    if (root == null)
                     {
-                        Set("textures", pick.SelectedPath);
-                        ShowSettingsFor("Graphics");
+                        string dds = ActivePcsx2Pack();
+                        if (dds != null)
+                        {
+                            int n = PackDdsCount(dds);
+                            packNote.Text = n + " PCSX2 replacement textures ready (" + dds + ").";
+                        }
+                        else
+                        {
+                            packNote.Text = Get("textures", "").Length > 0
+                                ? "That folder has no textures_index.tsv and no .dds textures, so the game would ignore it. "
+                                + "A folder of loose PNGs is not a pack."
+                                : "No pack installed. A pack is an archive or folder of either textures_index.tsv plus its "
+                                + "PNGs, or PCSX2 .dds textures. Loose PNGs are ignored, and no pack ships with Rebloom.";
+                        }
                     }
+                    else if (count <= 0)
+                        packNote.Text = "That pack's textures_index.tsv lists no PNG that is actually there. "
+                                      + "Reinstall the pack, or remove it.";
+                    else
+                        packNote.Text = count + " replacement textures ready. Installed packs live in " + PacksDir + ".";
                 };
-                card.Controls.Add(texBrowse);
+                packBox.SelectedIndexChanged += delegate
+                {
+                    if (fillingPacks) return;
+                    List<string> values = packBox.Tag as List<string>;
+                    if (values == null || packBox.SelectedIndex < 0 || packBox.SelectedIndex >= values.Count) return;
+                    Set("textures", values[packBox.SelectedIndex]);
+                    refreshPacks();
+                };
+
+                ButtonAt(card, "Install pack...", 24, 486, 148, delegate
+                {
+                    using (OpenFileDialog pick = new OpenFileDialog())
+                    {
+                        pick.Title = "Install a texture pack";
+                        pick.Filter = "Texture packs (*.zip;*.7z;*.rar)|*.zip;*.7z;*.rar|All files (*.*)|*.*";
+                        if (pick.ShowDialog(this) != DialogResult.OK) return;
+                        InstallPackChosen(delegate { return InstallPackFromArchive(pick.FileName); });
+                    }
+                }, false);
+                ButtonAt(card, "Add folder...", 172, 486, 136, delegate
+                {
+                    using (FolderBrowserDialog pick = new FolderBrowserDialog())
+                    {
+                        pick.Description = "Folder with textures_index.tsv plus its PNGs, or a folder of PCSX2 .dds textures";
+                        if (pick.ShowDialog(this) != DialogResult.OK) return;
+                        InstallPackChosen(delegate { return InstallPackFromFolder(pick.SelectedPath); });
+                    }
+                }, false);
+                ButtonAt(card, "Remove", 316, 486, 96, delegate
+                {
+                    string value = Get("textures", "");
+                    if (value.Length == 0) return;
+                    string installed = InstalledPackDir(value);
+                    if (MessageBox.Show(this, "Remove the texture pack \"" + value + "\"?" + (installed != null ? "\n\n" + installed : ""),
+                                        "Texture pack", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    Set("textures", "");
+                    if (installed != null)
+                    {
+                        try { Directory.Delete(installed, true); }
+                        catch (Exception ex) { Append("texture pack: " + ex.Message); }
+                    }
+                    Append("texture pack removed: " + value);
+                    ShowSettingsFor("Graphics");
+                }, false);
+                ButtonAt(card, "Open folder", 420, 486, 124, delegate
+                {
+                    Directory.CreateDirectory(PacksDir);
+                    Process.Start(new ProcessStartInfo(PacksDir) { UseShellExecute = true });
+                }, false);
+                ButtonAt(card, "Make a pack...", 552, 486, 140, delegate { DumpTextures(); }, false);
+
+                refreshPacks();
             }
             else if (cat == "Controls")
             {
@@ -1928,6 +2435,10 @@ namespace SakuraLauncher
         }
 
         void ShowSettingsFor(string cat) { ShowSettings(cat); }
+
+        // --settings: open the launcher on a settings page. Also the path a smoke test uses to build
+        // the Graphics page without clicking through the rail.
+        internal void ShowSettingsPage(string cat) { ShowSettings(cat); }
 
         void ApplyGraphicsPreset(bool quality)
         {
@@ -2181,11 +2692,24 @@ namespace SakuraLauncher
             if (Get("sharp", "").Length > 0) psi.EnvironmentVariables["PS2_SHARP_2D"] = Get("sharp", "");
             psi.EnvironmentVariables["PS2_LOOK"] = Get("look", "1");
             string textures = Get("textures", "");
+            psi.EnvironmentVariables.Remove("PS2_TEX_PACK");   // cleared unless a PCSX2 pack is chosen below
             if (textures.Length > 0)
             {
-                string full = ResolvedPath(textures);
-                if (Directory.Exists(full)) psi.EnvironmentVariables["PS2_TEX_OVERRIDE_DIR"] = full;
-                else Append("texture folder missing: " + full);
+                string root = ActivePack();
+                if (root != null)
+                {
+                    psi.EnvironmentVariables["PS2_TEX_OVERRIDE_DIR"] = root;
+                    // A manifest records the stamps its author's files had. Force every entry, so an installed pack
+                    // applies even when the archive kept those stamps and the change test would call it untouched.
+                    psi.EnvironmentVariables["PS2_TEX_OVERRIDE_ALL"] = "1";
+                }
+                else
+                {
+                    // A PCSX2 pack: a folder of .dds files the runtime reads directly.
+                    string dds = ActivePcsx2Pack();
+                    if (dds != null) psi.EnvironmentVariables["PS2_TEX_PACK"] = dds;
+                    else Append("texture pack has neither textures_index.tsv nor .dds files: " + ResolvedPath(textures));
+                }
             }
             psi.EnvironmentVariables["PS2_ASPECT"] = Get("aspect", "16:9");
             psi.EnvironmentVariables["PS2_EXCLUSIVE_FULLSCREEN"] = Get("fs_mode", "exclusive") == "exclusive" ? "1" : "0";
@@ -2382,6 +2906,38 @@ namespace SakuraLauncher
             string disc2 = ArgValue(args, "--disc2");
             string lang = ArgValue(args, "--lang");
             string data = ArgValue(args, "--data");
+            int packAt = Array.IndexOf(args, "--install-pack");
+            if (packAt >= 0 && packAt + 1 < args.Length)
+            {
+                // A pack can be installed without showing a window, so a script or a support reply can use the
+                // same checks the Settings page does.
+                string placed;
+                string reason = "";
+                try
+                {
+                    using (Launcher installer = new Launcher(false, null, 1f, false, true, null, null, null, data))
+                    {
+                        placed = installer.InstallPack(args[packAt + 1]);
+                        if (placed == null) reason = installer.PackError;
+                        else installer.SelectPack(placed);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    placed = null;
+                    reason = ex.Message;
+                }
+                if (placed == null)
+                {
+                    Console.Error.WriteLine(reason.Length > 0 ? reason : "That pack could not be read.");
+                    Environment.ExitCode = 1;
+                }
+                else
+                {
+                    Console.WriteLine(placed);
+                }
+                return;
+            }
             float uiScale = 1f;
             int scaleAt = Array.IndexOf(args, "--ui-scale");
             if (scaleAt >= 0 && scaleAt + 1 < args.Length)
@@ -2389,7 +2945,10 @@ namespace SakuraLauncher
                 float parsed;
                 if (float.TryParse(args[scaleAt + 1], out parsed) && parsed >= 0.5f && parsed <= 3f) uiScale = parsed;
             }
-            Application.Run(new Launcher(play, import, uiScale, forceLauncher, direct, disc1, disc2, lang, data));
+            string settingsPage = ArgValue(args, "--settings");
+            Launcher window = new Launcher(play, import, uiScale, forceLauncher, direct, disc1, disc2, lang, data);
+            if (!string.IsNullOrEmpty(settingsPage)) window.ShowSettingsPage(settingsPage);
+            Application.Run(window);
         }
     }
 }
