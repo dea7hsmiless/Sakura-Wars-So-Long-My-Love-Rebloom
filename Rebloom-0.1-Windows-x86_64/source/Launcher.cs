@@ -402,82 +402,6 @@ namespace SakuraLauncher
         }
     }
 
-    sealed class KeyCaptureForm : Form
-    {
-        public string Captured;
-        Label hintLabel;
-
-        public KeyCaptureForm(string action)
-        {
-            Text = "Press a key";
-            ClientSize = new Size(440, 150);
-            BackColor = Palette.Bg;
-            ForeColor = Palette.Ink;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            KeyPreview = true;
-
-            Label label = new Label();
-            label.Text = "Press the key for " + action + ".";
-            label.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
-            label.ForeColor = Palette.Ink;
-            label.SetBounds(24, 24, 390, 28);
-            Controls.Add(label);
-
-            hintLabel = new Label();
-            hintLabel.Text = "Esc, F1, F2, F5, F8, F9 and F11 belong to the program.";
-            hintLabel.ForeColor = Palette.Muted;
-            hintLabel.SetBounds(24, 54, 390, 24);
-            Controls.Add(hintLabel);
-
-            Button cancel = new Button();
-            cancel.Text = "Cancel";
-            cancel.SetBounds(330, 100, 84, 30);
-            cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
-            Controls.Add(cancel);
-
-            KeyDown += delegate(object sender, KeyEventArgs e) { TakeKey(e.KeyCode); };
-        }
-
-        // Left/Right/Up/Down, Tab and Enter are dialog navigation keys: KeyDown never sees them.
-        // They are still game buttons, so capture them before the dialog can move focus or close.
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-        {
-            Keys key = keyData & Keys.KeyCode;
-            if (key == Keys.Left || key == Keys.Right || key == Keys.Up || key == Keys.Down ||
-                key == Keys.Tab || key == Keys.Enter || key == Keys.Escape ||
-                key == Keys.Space || key == Keys.Back)
-            {
-                TakeKey(key);
-                return true;
-            }
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
-
-        void TakeKey(Keys key)
-        {
-            if (key == Keys.F1 || key == Keys.F2 || key == Keys.F5 ||
-                key == Keys.F8 || key == Keys.F9 || key == Keys.F11)
-            {
-                hintLabel.Text = "That key belongs to the program. Press another one.";
-                hintLabel.ForeColor = Palette.Gold;
-                return;
-            }
-            string name = KeyNames.Of(key);
-            if (name == null)
-            {
-                hintLabel.Text = "That key has no name the game can use. Press another one.";
-                hintLabel.ForeColor = Palette.Gold;
-                return;
-            }
-            Captured = name;
-            DialogResult = DialogResult.OK;
-            Close();
-        }
-    }
-
     static class KeyNames
     {
         public static string Of(Keys key)
@@ -526,6 +450,110 @@ namespace SakuraLauncher
         }
     }
 
+    // A key row that listens for a key in place, the way a modern game's controls menu does: the row
+    // says "Press a key" and the next key pressed becomes the binding. No dialog, no Change button.
+    sealed class KeyRow : Panel
+    {
+        readonly Label nameLabel;
+        readonly Label valueLabel;
+        readonly Action<string> onPicked;
+        readonly Action onCancel;
+        readonly Func<Keys, string> rejected;  // says why a key cannot be used, or null
+        bool listening;
+
+        public KeyRow(string action, string current, Func<Keys, string> rejected, Action<string> picked, Action cancelled)
+        {
+            onPicked = picked;
+            onCancel = cancelled;
+            this.rejected = rejected;
+            Width = 630;
+            Height = 38;
+            Margin = new Padding(0, 0, 0, 4);
+            BackColor = Palette.Card;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.Selectable, true);
+            TabStop = true;
+
+            nameLabel = new Label();
+            nameLabel.Text = action;
+            nameLabel.ForeColor = Palette.Ink;
+            nameLabel.SetBounds(12, 9, 240, 20);
+            nameLabel.BackColor = Color.Transparent;
+            nameLabel.Cursor = Cursors.Hand;
+            Controls.Add(nameLabel);
+
+            valueLabel = new Label();
+            valueLabel.Text = current ?? "";
+            valueLabel.ForeColor = Palette.Gold;
+            valueLabel.SetBounds(258, 9, 356, 20);
+            valueLabel.BackColor = Color.Transparent;
+            valueLabel.Cursor = Cursors.Hand;
+            Controls.Add(valueLabel);
+
+            // A click anywhere on the row starts listening, as with a modern rebind list.
+            Click += delegate { BeginListening(); };
+            nameLabel.Click += delegate { BeginListening(); };
+            valueLabel.Click += delegate { BeginListening(); };
+        }
+
+        public bool Listening { get { return listening; } }
+
+        public void BeginListening()
+        {
+            if (listening) return;
+            listening = true;
+            BackColor = Palette.CardEdge;
+            valueLabel.Text = "Press a key...  (Esc cancels)";
+            valueLabel.ForeColor = Palette.Ink;
+            Focus();
+            if (Parent != null) Parent.Focus();
+        }
+
+        public void StopListening()
+        {
+            listening = false;
+            BackColor = Palette.Card;
+        }
+
+        // The row that is listening takes the key before the form moves focus with it.
+        public bool TakeKey(Keys key, ref string why)
+        {
+            if (!listening) return false;
+            if (key == Keys.Escape)
+            {
+                StopListening();
+                valueLabel.Text = original;
+                valueLabel.ForeColor = Palette.Gold;
+                if (onCancel != null) onCancel();
+                return true;
+            }
+            string problem = rejected != null ? rejected(key) : null;
+            if (problem != null)
+            {
+                valueLabel.Text = problem;
+                valueLabel.ForeColor = Palette.Gold;
+                return true;  // still listening: the next key may do
+            }
+            string name = KeyNames.Of(key);
+            if (name == null)
+            {
+                valueLabel.Text = "That key has no name the game can use. Try another.";
+                valueLabel.ForeColor = Palette.Gold;
+                return true;
+            }
+            original = name;
+            valueLabel.Text = name;
+            valueLabel.ForeColor = Palette.Good;
+            StopListening();
+            if (onPicked != null) onPicked(name);
+            return true;
+        }
+
+        string original;
+
+        public void SetValue(string text) { original = text; valueLabel.Text = text; valueLabel.ForeColor = Palette.Gold; }
+    }
+
     sealed class KeyboardControlsForm : Form
     {
         static readonly string[,] Actions = {
@@ -539,9 +567,10 @@ namespace SakuraLauncher
 
         readonly string path;
         readonly Dictionary<string, string> values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        readonly Dictionary<string, Label> shown = new Dictionary<string, Label>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, KeyRow> rows = new Dictionary<string, KeyRow>(StringComparer.OrdinalIgnoreCase);
         readonly Action changed;
         readonly Label fileLabel;
+        readonly Label helpLabel;
 
         public KeyboardControlsForm(string gameDir, Action changed)
         {
@@ -560,11 +589,12 @@ namespace SakuraLauncher
             title.ForeColor = Palette.Ink;
             title.SetBounds(24, 18, 500, 34);
             Controls.Add(title);
-            Label help = new Label();
-            help.Text = "Click Change, then press the new key. Arrows, Tab and Enter work. The game reads keys.ini when you return to its window.";
-            help.ForeColor = Palette.Muted;
-            help.SetBounds(26, 52, 650, 24);
-            Controls.Add(help);
+            helpLabel = new Label();
+            helpLabel.Text = "Click a key to change it, then press the key you want. Esc cancels. The game reads keys.ini when you return to its window.";
+            helpLabel.ForeColor = Palette.Muted;
+            helpLabel.SetBounds(26, 52, 660, 24);
+            Controls.Add(helpLabel);
+            KeyPreview = true;
 
             FlowLayoutPanel list = new FlowLayoutPanel();
             list.FlowDirection = FlowDirection.TopDown;
@@ -616,41 +646,48 @@ namespace SakuraLauncher
 
         void AddRow(FlowLayoutPanel list, string action, string label)
         {
-            Panel row = new Panel();
-            row.Width = 630;
-            row.Height = 34;
-            row.BackColor = Palette.Card;
-            row.Margin = new Padding(0, 0, 0, 4);
-
-            Label name = new Label();
-            name.Text = label;
-            name.ForeColor = Palette.Ink;
-            name.SetBounds(12, 8, 220, 20);
-            row.Controls.Add(name);
-
-            Label value = new Label();
             string current;
-            value.Text = values.TryGetValue(action, out current) ? current : "";
-            value.ForeColor = Palette.Gold;
-            value.SetBounds(238, 8, 250, 20);
-            row.Controls.Add(value);
-            shown[action] = value;
-
-            Button change = new Button();
-            change.Text = "Change";
-            change.SetBounds(520, 4, 96, 26);
-            change.Click += delegate
-            {
-                using (KeyCaptureForm capture = new KeyCaptureForm(label))
+            values.TryGetValue(action, out current);
+            KeyRow row = new KeyRow(label, current, RejectedKey,
+                delegate(string picked)
                 {
-                    if (capture.ShowDialog(this) != DialogResult.OK) return;
-                    SetValue(action, capture.Captured);
-                    value.Text = capture.Captured;
+                    SetValue(action, picked);
                     if (changed != null) changed();
-                }
-            };
-            row.Controls.Add(change);
+                },
+                delegate { });
+            rows[action] = row;
             list.Controls.Add(row);
+        }
+
+        // Why a key cannot be used for a game action, or null when it can.
+        string RejectedKey(Keys key)
+        {
+            if (key == Keys.F1 || key == Keys.F2 || key == Keys.F5 ||
+                key == Keys.F8 || key == Keys.F9 || key == Keys.F11)
+                return "That key belongs to the program. Press another one.";
+            return null;
+        }
+
+        KeyRow Listening
+        {
+            get
+            {
+                foreach (KeyValuePair<string, KeyRow> pair in rows)
+                    if (pair.Value.Listening) return pair.Value;
+                return null;
+            }
+        }
+
+        // The key that is being asked for is taken here, before the form uses it to move focus or
+        // close itself. Arrows, Tab, Enter, Space and Escape are all game buttons, so they must reach
+        // the row rather than the dialog.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            KeyRow row = Listening;
+            if (row == null) return base.ProcessCmdKey(ref msg, keyData);
+            string why = null;
+            if (row.TakeKey(keyData & Keys.KeyCode, ref why)) return true;
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         void SetValue(string action, string value)
@@ -937,7 +974,7 @@ namespace SakuraLauncher
             {
                 string[] files = e.Data.GetDataPresent(DataFormats.FileDrop) ? (string[])e.Data.GetData(DataFormats.FileDrop) : null;
                 if (files == null || files.Length != 1) { e.Effect = DragDropEffects.None; return; }
-                bool iso = files[0].EndsWith(".iso", StringComparison.OrdinalIgnoreCase);
+                bool iso = DiscFile(files[0]);
                 bool pack = IsPackArchive(files[0]) && page == "Settings";
                 e.Effect = iso || pack ? DragDropEffects.Copy : DragDropEffects.None;
             };
@@ -945,7 +982,7 @@ namespace SakuraLauncher
             {
                 string[] files = e.Data.GetDataPresent(DataFormats.FileDrop) ? (string[])e.Data.GetData(DataFormats.FileDrop) : null;
                 if (files == null || files.Length != 1) return;
-                if (files[0].EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+                if (DiscFile(files[0]))
                 {
                     ShowSetup();
                     ImportFrom(files[0]);
@@ -1562,7 +1599,7 @@ namespace SakuraLauncher
         void ChooseDisc()
         {
             OpenFileDialog d = new OpenFileDialog();
-            d.Filter = "Disc images (*.iso)|*.iso|All files (*.*)|*.*";
+            d.Filter = "Disc images (*.iso;*.chd)|*.iso;*.chd|All files (*.*)|*.*";
             d.Title = Language == "jp" ? "Choose the Japanese-voice disc (Disc 2)" : "Choose the English-voice disc (Disc 1)";
             if (d.ShowDialog(this) != DialogResult.OK) return;
             ImportFrom(d.FileName);
@@ -1572,18 +1609,87 @@ namespace SakuraLauncher
         void ImportDisc()
         {
             OpenFileDialog d = new OpenFileDialog();
-            d.Filter = "Disc images (*.iso)|*.iso|All files (*.*)|*.*";
+            d.Filter = "Disc images (*.iso;*.chd)|*.iso;*.chd|All files (*.*)|*.*";
             d.Title = Language == "jp" ? "Choose the Japanese-voice disc (Disc 2)" : "Choose the English-voice disc (Disc 1)";
             if (d.ShowDialog(this) != DialogResult.OK) return;
             ImportFrom(d.FileName);
         }
 
         // Copy `source` into discs\ and point the current voice language at it. Returns false when nothing was copied.
+        // A file the player can drop or pick as a disc: a plain image, or a .chd that gets unpacked.
+        static bool DiscFile(string path)
+        {
+            return path.EndsWith(".iso", StringComparison.OrdinalIgnoreCase) ||
+                   path.EndsWith(".chd", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Runs the chdunpack that ships beside the launcher, writing the plain image to a temp file and
+        // returning its path. null when it could not be unpacked, with a plain-words box for the player.
+        string UnpackChd(string source, bool quiet)
+        {
+            string tool = Path.Combine(baseDir, "chdunpack.exe");
+            if (!File.Exists(tool)) tool = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "chdunpack.exe");
+            if (!File.Exists(tool))
+            {
+                if (!quiet)
+                    MessageBox.Show(this, "This build has no chdunpack.exe, so a .chd cannot be read. Unpack it to .iso with MAME's chdman (chdman extractdvd or extractcd) and import that.",
+                                    "Import disc image", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return null;
+            }
+            string outIso = Path.Combine(Path.GetTempPath(),
+                "rebloom-" + Guid.NewGuid().ToString("N") + ".iso");
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(tool);
+                psi.Arguments = "--jobs " + Environment.ProcessorCount +
+                                " " + Quote(source) + " " + Quote(outIso);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardError = true;
+                psi.RedirectStandardOutput = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string err = p.StandardError.ReadToEnd();
+                    p.WaitForExit();
+                    if (p.ExitCode != 0 || !File.Exists(outIso))
+                    {
+                        // chdunpack says "chd.py: <sentence>" for a refusal; show the sentence alone.
+                        string why = err.Trim();
+                        int at = why.IndexOf("chd.py: ", StringComparison.Ordinal);
+                        if (at >= 0) why = why.Substring(at + 8);
+                        if (why.Length == 0) why = "The .chd could not be unpacked.";
+                        if (!quiet)
+                            MessageBox.Show(this, why, "Import disc image", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return null;
+                    }
+                }
+                return outIso;
+            }
+            catch (Exception ex)
+            {
+                if (!quiet)
+                    MessageBox.Show(this, "The .chd could not be unpacked:\n" + ex.Message,
+                                    "Import disc image", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                try { File.Delete(outIso); } catch { }
+                return null;
+            }
+        }
+
         bool ImportFrom(string source, bool quiet = false)
         {
+            // A .chd is what most backups come in. It is unpacked to a plain .iso by chdunpack, which
+            // ships beside the game, and the .iso is what gets copied in: the rest of the import then
+            // does not need to know about CHD at all.
+            if (source.EndsWith(".chd", StringComparison.OrdinalIgnoreCase))
+            {
+                string unpacked = UnpackChd(source, quiet);
+                if (unpacked == null) return false;
+                try { return ImportFrom(unpacked, quiet); }
+                finally { try { File.Delete(unpacked); } catch { } }
+            }
             if (!source.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show(this, "Only a plain .iso can be imported. Convert a .bin/.cue or an archive first (source\\BUILDING.md).",
+                MessageBox.Show(this, "Only a plain .iso or a .chd can be imported. Convert a .bin/.cue or an archive first (source\\BUILDING.md).",
                                 "Import disc image", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return false;
             }
@@ -1754,7 +1860,7 @@ namespace SakuraLauncher
                 else
                 {
                     OpenFileDialog d = new OpenFileDialog();
-                    d.Filter = "Disc images (*.iso)|*.iso|All files (*.*)|*.*";
+                    d.Filter = "Disc images (*.iso;*.chd)|*.iso;*.chd|All files (*.*)|*.*";
                     if (d.ShowDialog(this) == DialogResult.OK) ImportFrom(d.FileName);
                 }
             };
