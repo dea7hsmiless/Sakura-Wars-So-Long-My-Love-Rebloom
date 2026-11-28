@@ -43,6 +43,10 @@ import java.util.List;
  * (Play, Install, Settings, Support, About) and the ReDUB mobile rail.
  */
 public class LauncherActivity extends Activity {
+    // The processor this build runs on, as the system names it: "arm64-v8a" or "x86_64".
+    // Shown as ARM64 or X86_64, so the About page and the status line never claim the wrong one.
+    static final String ABI = android.os.Build.SUPPORTED_ABIS.length > 0
+            ? android.os.Build.SUPPORTED_ABIS[0] : "unknown";
     private static final int PICK_ISO = 1001;
     private static final int PICK_PACK = 1002;
     private static final int BG = Color.rgb(24, 11, 20);
@@ -315,7 +319,7 @@ public class LauncherActivity extends Activity {
         TextView title = label("Sakura Wars V: So Long, My Love", 26, true, INK);
         title.setPadding(0, dp(6), 0, 0);
         body.addView(title);
-        body.addView(label(has ? "READY  /  ANDROID ARM64" : "NO DISC  /  ANDROID ARM64",
+        body.addView(label(has ? "READY  /  ANDROID " + ABI.toUpperCase() : "NO DISC  /  ANDROID " + ABI.toUpperCase(),
                 9, true, GOLD));
         body.addView(label(has ? ("jp".equals(pref("language", "en"))
                         ? "Japanese voices (Disc 2)." : "English voices (Disc 1).")
@@ -695,7 +699,7 @@ public class LauncherActivity extends Activity {
         LinearLayout card = card();
         card.addView(label("DIAGNOSTICS", 9, true, MUTED));
         String disc = findDisc();
-        card.addView(label("Rebloom " + VERSION + " / Android arm64\n"
+        card.addView(label("Rebloom " + VERSION + " / Android " + ABI + "\n"
                 + "disc: " + (disc != null ? new File(disc).getName() : "none") + "\n"
                 + "language: " + (("jp".equals(pref("language", "en"))) ? "Japanese" : "English") + "\n"
                 + "touch: " + ("1".equals(pref("touch", "1")) ? "on" : "off") + "\n"
@@ -941,7 +945,7 @@ public class LauncherActivity extends Activity {
 
     private void shareDiagnostics() {
         String disc = findDisc();
-        String text = "Rebloom " + VERSION + " / Android arm64\n"
+        String text = "Rebloom " + VERSION + " / Android " + ABI + "\n"
                 + "disc: " + (disc != null ? disc : "none") + "\n"
                 + "language: " + pref("language", "en") + "\n"
                 + "touch: " + pref("touch", "1") + "\n"
