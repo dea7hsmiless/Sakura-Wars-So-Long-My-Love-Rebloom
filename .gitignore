@@ -7,7 +7,9 @@ Rebloom-0.1-Windows-x86_64/game/vu1-live/
 Rebloom-0.1-Windows-x86_64/game/*.ps2
 
 # Installed texture packs and the user's own pack archives: large third-party art, never in git
-Rebloom-0.1-Windows-x86_64/textures/
+# (the folder's own README.txt is versioned, since it explains what a pack is)
+Rebloom-0.1-Windows-x86_64/textures/*
+!Rebloom-0.1-Windows-x86_64/textures/README.txt
 Rebloom-0.1-Windows-x86_64/packs/
 *.dds
 
@@ -27,6 +29,13 @@ Rebloom-0.1-Windows-x86_64/startup-error.txt
 Rebloom-0.1-Windows-x86_64/import-trace.txt
 Rebloom-0.1-Windows-x86_64/import-error.txt
 Rebloom-0.1-Windows-x86_64/source/.build/
+
+# The same for the 0.2 staging tree. A release folder holds a built game binary and its DLLs,
+# a texture pack and the player's disc; none of that belongs in git, and a stray "git add -A"
+# would commit a GB of it. Only the versioned pieces are listed back in below.
+Rebloom-0.2-Windows-x86_64/
+Rebloom-0.2-android-arm64.apk
+!Rebloom-0.2-Windows-x86_64/textures/README.txt
 
 # Android build output and machine-local SDK path
 mobile/android/.gradle/
@@ -53,3 +62,6 @@ tests/.work/
 
 # Built launcher (the build script makes it; only the source is versioned)
 Rebloom-0.1-Windows-x86_64/source/Rebloom Launcher.exe
+*.jks
+keystore.properties
+*.keystore
