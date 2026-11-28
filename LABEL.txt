@@ -1,44 +1,50 @@
-Rebloom 0.1 - release assets
-Prepared 2026-11-23; refreshed 2026-11-24 (mobile text/layout, Windows/Linux launcher colors)
+Rebloom 0.2 - release assets
+Prepared 2026-11-27
 
 In this folder:
-  Rebloom-0.1-Windows-x86_64.zip        37,558,508 B  sha256 f7133db1889184df457845edd4d6f770014e071113e83580da384b4b811287a2
-  Rebloom-0.1-Linux-x86_64.tar.gz       33,659,023 B  sha256 332d1ea64e34baaeb6ed850ce5586827a7859b81a3bd59b780f7acf4e79e75bc
-  Rebloom-0.1-x86_64.AppImage           32,881,144 B  sha256 1c109512b23a6b9cb3a13c950b4fcdfcb18519d5b6baadb34c51d59e0d2fd365
-  Rebloom-0.1-Windows-x86_64\          extracted source/review tree (the player zip is leaner)
-  SHA256SUMS.txt                       hashes of every release download
-  RELEASE-PAGE.md                      the release body, ready to publish
+  Rebloom-0.2-Windows-x86_64.zip           38,293,039 B  sha256 d838b98fd7ee042bb73f1a23b5039b9e2d47cde41c71c0b6a178ce5cbc7ebbab
+  Rebloom-0.2-Linux-x86_64.tar.gz          33,845,214 B  sha256 b83c8c6e322fa896d31257a576d9b54826236ff1a8e1969b184b7f2969e81b54
+  Rebloom-0.2-x86_64.AppImage              33,032,696 B  sha256 106e8165dff97f6fdd954f8687cd550810bb1bf3d7ca3eaef4f953a130c01c64
+  Rebloom-0.2-android-arm64.apk            50,204,724 B  sha256 5a01cf887cabde069033a6a0d62d90419977c18fb90a5dfa9b0bf916b6699526
+  SHA256SUMS-0.2.txt                   the same hashes, for `sha256sum -c`
+  RELEASE_NOTES-0.2.md                 the release notes, as published
+  RELEASE-PAGE-0.2.md                  the release body, ready to publish
   RELEASE-HANDOFF.md                   what was checked, and what is still open
-  LAUNCHER-AUDIT.md                    launcher findings, fixed and open
   ROADMAP.md                           platform status
   store-icon-512.png                   icon for a store or release page
-  screenshots\                         01-opening-dialogue.png ... 06-city-crowd.png (README gallery)
+  screenshots\                          README gallery
 
 Mobile builds:
-  mobile\android\dist\Rebloom-0.1-android-arm64.apk   50,050,996 B  sha256 49c9f54b788a5d99e17928a9487f2676dada0556c6470a77c57f4fb66db785fc
-  mobile\ios\dist\Rebloom-0.1-ios-unsigned.ipa        20,980,263 B  sha256 198dd475ce022ac30fff53cf780793ffb4d848c8bae15fb0a5992cba078a586a
-The Android APK is debug-signed and installs by sideloading. The iOS IPA is
-unsigned and needs the user's own signing (Sideloadly, AltStore, or Xcode).
-Both mobile builds have an on-screen pad, a "Tap to advance" switch, and use
-Bluetooth controllers through SDL beside the pad. The Windows build does not
-include the tap-to-advance feature. The mobile launchers use the sakura palette;
-the Windows and Linux launchers default to it too, with a Classic (gold) option
-under Settings -> Display.
+  mobile/android/dist/Rebloom-0.2-android-arm64.apk   the sideload package
+  mobile/android/dist/Rebloom-0.2-android-x86_64-test.apk
+                                       PC-emulator test build (players do not need it)
+  mobile/ios/                           source and build script; sign the IPA yourself
 
-Inside the Windows player zip (22 files):
+The Android APK is signed with the same key as 0.1, so 0.2 installs over it and keeps
+discs, saves and texture packs. Do not uninstall first. The iOS IPA is unsigned and needs
+your own certificate.
+
+Android 0.2 fixes the black screen 0.1 showed on some GPUs: the graphics device was
+created with Vulkan's minimum of four storage buffers per stage while the draw program
+binds seven, so every pipeline was rejected and the game aborted after a few frames.
+It now requests what the phone actually offers, and the log prints the adapter's limits.
+
+Inside the Windows player zip (25 entries):
   Rebloom Launcher.exe                 the launcher
+  chdunpack.exe                        unpacks a .chd disc when one is imported
   recomplauncher.json                  RecompLauncher profile (also in the AppImage and Linux tar)
-  game\SakuraWarsV.exe                 the recompiled game (56 MB) and its DLLs
+  game\SakuraWarsV.exe                 the recompiled game and its DLLs
   game\SDL2.dll, dxcompiler.dll, dxil.dll
   game\blit-dedither.wgsl             temporal de-dither shader
-  game\data\keys.ini, gamepad.ini      default keyboard and gamepad bindings
-  discs\                               empty: the user's own .iso goes here
+  game\icon.bmp                       window icon
+  discs\                               empty: the user's own .iso or .chd goes here
   textures\README.txt                  empty: installed texture packs live here
   art\hero.jpg, logo.png, mark.png, icon.ico, README.txt
   README.md, RELEASE_NOTES.md, LICENSE, THIRD-PARTY.md
 
 The full rebuild source is in the GitHub repository, not in the player zip.
 
-No disc image and no extracted disc files are in this package. The game executable and the
-translated source are both derived from the owner's own disc and are useless without the
-matching disc. Published on GitHub: https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom
+No disc image, extracted disc files, saves or texture packs are in this package. The game
+executable and the translated source are both derived from the owner's own disc and are
+useless without the matching disc.
+Published on GitHub: https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom

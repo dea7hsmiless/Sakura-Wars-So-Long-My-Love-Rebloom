@@ -47,11 +47,11 @@ Get the latest packages from [Releases](https://github.com/dea7hsmiless/Sakura-W
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| Windows | [Rebloom-0.1-Windows-x86_64.zip](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.1-Windows-x86_64.zip) | Windows 10/11 x64; Direct3D 12 or Vulkan; your own disc |
-| Linux | [Rebloom-0.1-x86_64.AppImage](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.1-x86_64.AppImage) | x86-64, glibc 2.39+, Vulkan 1.1, X11 or Wayland |
-| Linux alternative | [Rebloom-0.1-Linux-x86_64.tar.gz](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.1-Linux-x86_64.tar.gz) | Same AppDir package for systems that cannot run an AppImage |
-| Android | [Rebloom-0.1-android-arm64.apk](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.1-android-arm64.apk) | Android 9+ arm64; Vulkan GPU with 7+ storage buffers; debug-signed sideload |
-| iOS | [Rebloom-0.1-ios-unsigned.ipa](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.1-ios-unsigned.ipa) | iOS 16.4+ arm64; unsigned — sign with your own certificate |
+| Windows | [Rebloom-0.2-Windows-x86_64.zip](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.2-Windows-x86_64.zip) | Windows 10/11 x64; Direct3D 12 or Vulkan; your own disc |
+| Linux | [Rebloom-0.2-x86_64.AppImage](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.2-x86_64.AppImage) | x86-64, glibc 2.39+, Vulkan 1.1, X11 or Wayland |
+| Linux alternative | [Rebloom-0.2-Linux-x86_64.tar.gz](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.2-Linux-x86_64.tar.gz) | Same AppDir package for systems that cannot run an AppImage |
+| Android | [Rebloom-0.2-android-arm64.apk](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.2-android-arm64.apk) | Android 9+ arm64; Vulkan GPU with 7+ storage buffers; debug-signed sideload |
+| iOS | [Rebloom-0.2-ios-unsigned.ipa](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.2-ios-unsigned.ipa) | iOS 16.4+ arm64; unsigned — sign with your own certificate |
 
 [SHA256SUMS.txt](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/SHA256SUMS.txt)
 is attached to every release. The source code is in the GitHub repository.
@@ -189,7 +189,7 @@ Download `SHA256SUMS.txt` next to your package.
 Windows (PowerShell):
 
 ```powershell
-Get-FileHash .\Rebloom-0.1-Windows-x86_64.zip -Algorithm SHA256
+Get-FileHash .\Rebloom-0.2-Windows-x86_64.zip -Algorithm SHA256
 ```
 
 Linux:
