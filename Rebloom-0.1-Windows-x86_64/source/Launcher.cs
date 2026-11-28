@@ -24,8 +24,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Rebloom Launcher")]
 [assembly: System.Reflection.AssemblyDescription("Rebloom Launcher - a static recompilation of Sakura Wars V: So Long, My Love (PS2)")]
 [assembly: System.Reflection.AssemblyProduct("Rebloom")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
 
 namespace SakuraLauncher
 {
@@ -1982,25 +1982,13 @@ namespace SakuraLauncher
                     if (scale < 1 || scale > 8 || rw / cw != rh / ch) continue;
                     weight[scale] = (weight.ContainsKey(scale) ? weight[scale] : 0) + size;
                 }
-                int best = 0;
-                long bestWeight = 0;
-                int hd = 0;
-                long hdBytes = 0;
+                bool anyUpscaled = false;
                 foreach (KeyValuePair<int, long> kv in weight)
-                {
-                    if (kv.Value > bestWeight) { best = kv.Key; bestWeight = kv.Value; }
-                    if (kv.Key > 1 && kv.Value > hdBytes) { hd = kv.Key; hdBytes = kv.Value; }
-                }
-                // Report the HD share, not the majority: a pack is mostly 1x art (the same size as the game's
-                // own), and the part that changes anything is the upscaled one.
-                if (hd > 1)
-                {
-                    long total = 0;
-                    foreach (KeyValuePair<int, long> kv in weight) total += kv.Value;
-                    int percent = total > 0 ? (int)Math.Round(100.0 * hdBytes / total) : 0;
-                    return " at " + hd + "x (" + percent + "% of the art is upscaled)";
-                }
-                return best > 1 ? " at " + best + "x" : "";
+                    if (kv.Key > 1) { anyUpscaled = true; break; }
+                // Say plainly that a pack is in use. The percentage of upscaled art is not worth a number on
+                // screen: a real pack is mostly 1x art, so a low figure reads like something is wrong when
+                // nothing is.
+                return anyUpscaled ? " (texture pack loaded)" : "";
             }
             catch (Exception) { return ""; }
         }
@@ -2032,6 +2020,87 @@ namespace SakuraLauncher
                 File.Copy(file, Path.Combine(to, Path.GetFileName(file)), true);
             foreach (string dir in Directory.GetDirectories(from))
                 CopyFolder(dir, Path.Combine(to, Path.GetFileName(dir)));
+        }
+
+        // Counting a big pack's files, reading DDS headers and copying tens of thousands of files takes
+        // seconds to minutes. On the UI thread that is a frozen window the player reads as a crash, so the
+        // work runs on a pool thread while the launcher shows what stage it is at and stays responsive.
+        sealed class PackJob
+        {
+            public volatile string Stage = "";
+            public volatile int Done;
+            public volatile int Total;
+            public string Result;
+            public string Error;
+            public bool Finished;
+        }
+
+        PackJob RunPackJob(string what, Action<PackJob> work)
+        {
+            PackJob jobState = new PackJob();
+            System.Threading.Thread thread = new System.Threading.Thread(delegate ()
+            {
+                try { work(jobState); }
+                catch (Exception ex) { jobState.Error = ex.Message; }
+                finally { jobState.Finished = true; }
+            });
+            thread.IsBackground = true;
+            thread.Name = "texture pack";
+            thread.Start();
+
+            using (Form progress = new Form())
+            {
+                progress.Text = what;
+                progress.FormBorderStyle = FormBorderStyle.FixedDialog;
+                progress.StartPosition = FormStartPosition.CenterParent;
+                progress.MinimizeBox = false;
+                progress.MaximizeBox = false;
+                progress.ControlBox = false;
+                progress.ClientSize = new Size(430, 116);
+                progress.BackColor = Palette.Card;
+                Label line = LabelAt(what, 9.5f, true);
+                line.SetBounds(18, 18, 394, 24);
+                line.ForeColor = Palette.Ink;
+                Label detail = LabelAt("Starting...", 9f, false);
+                detail.SetBounds(18, 48, 394, 22);
+                detail.ForeColor = Palette.Muted;
+                ProgressBar bar = new ProgressBar();
+                bar.SetBounds(18, 80, 394, 16);
+                bar.Style = ProgressBarStyle.Marquee;
+                bar.MarqueeAnimationSpeed = 30;
+                progress.Controls.Add(line);
+                progress.Controls.Add(detail);
+                progress.Controls.Add(bar);
+
+                System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer();
+                tick.Interval = 120;
+                tick.Tick += delegate
+                {
+                    if (jobState.Total > 0)
+                    {
+                        int shown = jobState.Done, total = jobState.Total;
+                        if (bar.Style != ProgressBarStyle.Continuous)
+                        {
+                            bar.Style = ProgressBarStyle.Continuous;
+                            bar.Maximum = Math.Max(total, 1);
+                        }
+                        bar.Value = Math.Min(shown, bar.Maximum);
+                        detail.Text = jobState.Stage + "  " + shown.ToString("N0") + " of " + total.ToString("N0");
+                    }
+                    else
+                    {
+                        detail.Text = jobState.Stage;
+                    }
+                    if (jobState.Finished) progress.Close();
+                };
+                tick.Start();
+                progress.ShowDialog(this);
+                tick.Stop();
+                tick.Dispose();
+            }
+
+            if (jobState.Error != null) packError = "That pack could not be installed: " + jobState.Error;
+            return jobState;
         }
 
         static void DeleteFolder(string dir)
@@ -2337,6 +2406,89 @@ namespace SakuraLauncher
             ShowSettingsFor("Graphics");
         }
 
+        // The Settings page path: the same work as InstallPack, but on a worker thread behind a progress window,
+        // so a pack of tens of thousands of files does not freeze the launcher while it copies.
+        void InstallPackChosenWithProgress(string archivePath, string folderPath)
+        {
+            if (job != null && !job.HasExited)
+            {
+                MessageBox.Show(this, "The game is running. Close it before installing a texture pack.", "Texture pack");
+                return;
+            }
+            string source = folderPath != null ? folderPath : archivePath;
+            if (string.IsNullOrEmpty(source)) return;
+            bool fromFolder = folderPath != null;
+            string what = fromFolder ? "Installing texture pack" : "Unpacking texture pack";
+
+            PackJob done = RunPackJob(what, delegate (PackJob state)
+            {
+                if (fromFolder)
+                {
+                    string full;
+                    try { full = Path.GetFullPath(folderPath); }
+                    catch (Exception) { full = folderPath; }
+                    state.Stage = "Checking the folder...";
+                    if (ManifestRoot(full) == null && Pcsx2Root(full) == null) { state.Error = "no index"; return; }
+                    string already = InstalledPackDir(full);
+                    if (already != null) { state.Result = already; return; }
+
+                    state.Stage = "Counting files...";
+                    state.Total = CountFiles(full);
+                    state.Stage = "Copying";
+                    string staging = Path.Combine(PacksDir, ".incoming-" + Guid.NewGuid().ToString("N"));
+                    try { CopyFolderProgress(full, staging, state); }
+                    catch (Exception) { DeleteFolder(staging); throw; }
+                    state.Stage = "Finishing...";
+                    state.Result = PlacePack(staging, new DirectoryInfo(full).Name);
+                    return;
+                }
+                state.Stage = "Unpacking the archive...";
+                state.Result = InstallPackFromArchive(archivePath);
+            });
+
+            if (done.Error == "no index")
+            {
+                packError = "That folder has no textures_index.tsv and no .dds textures, so the game would ignore it.\n\n"
+                          + "A texture pack is either the manifest plus the PNGs it names, or a PCSX2 pack of .dds files. "
+                          + "A folder of loose PNGs is not a pack, and no pack ships with Rebloom.";
+                MessageBox.Show(this, packError, "Texture pack", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (done.Result == null)
+            {
+                MessageBox.Show(this, packError.Length > 0 ? packError : "That pack could not be read.", "Texture pack",
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Set("textures", Path.GetFileName(done.Result));
+            Append("texture pack installed: " + done.Result);
+            ShowSettingsFor("Graphics");
+        }
+
+        static int CountFiles(string dir)
+        {
+            int n = 0;
+            try
+            {
+                foreach (string unused in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) ++n;
+            }
+            catch (Exception) { }
+            return n;
+        }
+
+        // CopyFolder with a running count, for the progress window.
+        static void CopyFolderProgress(string from, string to, PackJob state)
+        {
+            Directory.CreateDirectory(to);
+            foreach (string file in Directory.GetFiles(from))
+            {
+                File.Copy(file, Path.Combine(to, Path.GetFileName(file)), true);
+                ++state.Done;
+            }
+            foreach (string dir in Directory.GetDirectories(from))
+                CopyFolderProgress(dir, Path.Combine(to, Path.GetFileName(dir)), state);
+        }
+
         // --install-pack: the same path the Settings page uses, without a window. Prints the installed folder
         // and returns 0, or prints the reason and returns 1.
         internal string InstallPack(string source)
@@ -2500,7 +2652,7 @@ namespace SakuraLauncher
                         pick.Title = "Install a texture pack";
                         pick.Filter = "Texture packs (*.zip;*.7z;*.rar)|*.zip;*.7z;*.rar|All files (*.*)|*.*";
                         if (pick.ShowDialog(this) != DialogResult.OK) return;
-                        InstallPackChosen(delegate { return InstallPackFromArchive(pick.FileName); });
+                        InstallPackChosenWithProgress(pick.FileName, null);
                     }
                 }, false);
                 ButtonAt(card, "Add folder...", 172, 152, 136, delegate
@@ -2509,7 +2661,7 @@ namespace SakuraLauncher
                     {
                         pick.Description = "Folder with textures_index.tsv plus its PNGs, or a folder of PCSX2 .dds textures";
                         if (pick.ShowDialog(this) != DialogResult.OK) return;
-                        InstallPackChosen(delegate { return InstallPackFromFolder(pick.SelectedPath); });
+                        InstallPackChosenWithProgress(null, pick.SelectedPath);
                     }
                 }, false);
                 ButtonAt(card, "Remove", 316, 152, 96, delegate

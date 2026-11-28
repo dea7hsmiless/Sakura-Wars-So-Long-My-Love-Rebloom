@@ -22,7 +22,7 @@ from tkinter import filedialog, messagebox, ttk
 
 APP = "Rebloom Launcher"
 TITLE = "Sakura Wars V: So Long, My Love - Rebloom"
-VERSION = "0.1"
+VERSION = "0.2"
 
 THEMES = {
     "sakura": {
@@ -647,13 +647,58 @@ class Launcher:
         self.show_page("settings")
 
     def install_pack(self, source: Path) -> None:
-        installed, error = install_texture_pack(source, self.packs_dir)
-        if installed is None:
-            messagebox.showwarning(APP, error)
-            return
-        self.set("textures", installed.name)
-        self.log(f"texture pack installed: {installed}")
-        self.show_page("settings")
+        # A big pack is tens of thousands of files: copying it on the UI thread freezes the window, which
+        # reads as a crash. The work runs in a worker thread and a small progress window keeps the
+        # launcher answering until it is done.
+        progress = self._pack_progress("Installing texture pack")
+        outcome: dict[str, object] = {}
+
+        def work() -> None:
+            try:
+                outcome["result"] = install_texture_pack(source, self.packs_dir)
+            except Exception as exc:                      # noqa: BLE001 - shown to the player
+                outcome["error"] = str(exc)
+
+        thread = threading.Thread(target=work, name="texture pack", daemon=True)
+        thread.start()
+
+        def settle() -> None:
+            if thread.is_alive():
+                progress.after(120, settle)
+                return
+            progress.destroy()
+            if "error" in outcome:
+                messagebox.showwarning(APP, f"That pack could not be installed: {outcome['error']}")
+                return
+            installed, error = outcome.get("result", (None, "That pack could not be read."))
+            if installed is None:
+                messagebox.showwarning(APP, error)
+                return
+            self.set("textures", installed.name)
+            self.log(f"texture pack installed: {installed}")
+            self.show_page("settings")
+
+        progress.after(120, settle)
+        progress.transient(self)
+        progress.grab_set()
+        progress.wait_window()
+
+    def _pack_progress(self, title: str) -> tk.Toplevel:
+        window = tk.Toplevel(self)
+        window.title(title)
+        window.resizable(False, False)
+        window.configure(bg=CARD)
+        frame = tk.Frame(window, bg=CARD)
+        frame.pack(fill="both", expand=True, padx=18, pady=16)
+        tk.Label(frame, text=title, bg=CARD, fg=INK,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        tk.Label(frame, text="Copying files...", bg=CARD, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 10))
+        bar = ttk.Progressbar(frame, mode="indeterminate", length=380)
+        bar.pack(fill="x")
+        bar.start(18)
+        window.update_idletasks()
+        return window
 
     def choose_pack_zip(self) -> None:
         name = filedialog.askopenfilename(title="Install a texture pack",
