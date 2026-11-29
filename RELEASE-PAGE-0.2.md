@@ -81,7 +81,7 @@ and your discs, saves and texture packs stay where they are. Do not uninstall fi
 | Linux | [Rebloom-0.2-x86_64.AppImage](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/download/v0.2/Rebloom-0.2-x86_64.AppImage) | 33.0 MB | x86-64, glibc 2.39+, Vulkan 1.1, X11 or Wayland |
 | Linux alternative | [Rebloom-0.2-Linux-x86_64.tar.gz](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/download/v0.2/Rebloom-0.2-Linux-x86_64.tar.gz) | 33.8 MB | Same package for systems that cannot run an AppImage |
 | Android | [Rebloom-0.2-android-arm64.apk](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/download/v0.2/Rebloom-0.2-android-arm64.apk) | 50.2 MB | Android 9+ arm64; Vulkan GPU with 7+ storage buffers; debug-signed sideload |
-| iOS | sign it yourself | — | iOS 16.4+ arm64; build with `mobile/ios/build_ios.py`, then sign |
+| iOS | [Rebloom-0.2-ios-unsigned.ipa](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/download/v0.2/Rebloom-0.2-ios-unsigned.ipa) | 21.1 MB | iOS 16.4+ arm64; unsigned, sign it with your own certificate |
 
 ## Checksums
 
@@ -90,6 +90,7 @@ d838b98fd7ee042bb73f1a23b5039b9e2d47cde41c71c0b6a178ce5cbc7ebbab  Rebloom-0.2-Wi
 106e8165dff97f6fdd954f8687cd550810bb1bf3d7ca3eaef4f953a130c01c64  Rebloom-0.2-x86_64.AppImage
 b83c8c6e322fa896d31257a576d9b54826236ff1a8e1969b184b7f2969e81b54  Rebloom-0.2-Linux-x86_64.tar.gz
 5a01cf887cabde069033a6a0d62d90419977c18fb90a5dfa9b0bf916b6699526  Rebloom-0.2-android-arm64.apk
+74981fb9ea51abd001bdb0127e8c4d35d163eab00f587bff46f8fbd59e5491cf  Rebloom-0.2-ios-unsigned.ipa
 ```
 
 Full list in `SHA256SUMS-0.2.txt`; verify with `sha256sum -c SHA256SUMS-0.2.txt`.
