@@ -179,6 +179,17 @@ python tests/test_texture_packs.py
 That runs the Android installer on a desktop JVM and a transcription of the iOS ZIP reader against
 Python's `zipfile`.
 
+Whether an update can take a player's saves is checked from the release layout alone, with no game
+and no disc:
+
+```powershell
+python tests/test_save_preservation.py
+```
+
+It fails if the save paths ever move back inside the files a release replaces, or if
+`recomplauncher.json` stops naming the files the game really writes - the two ways saves were at
+risk before.
+
 Build details are in `Rebloom-0.1-Windows-x86_64/source/REBUILD.md`,
 `BUILDING.md` and `RESULTS.md`.
 

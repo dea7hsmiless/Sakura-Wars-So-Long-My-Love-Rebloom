@@ -67,8 +67,12 @@ and import Disc 1 through the Files picker.
 
 ## Updating
 
-Replace the folder. Discs, saves, texture packs and settings live in `discs\`, `textures\` and the
-game folder, and are left alone.
+**Copy the new files over the old folder. Do not delete the folder first.**
+
+Saves live in `game\data\` - the memory card and the quick-save states - together with your
+`discs\`, `textures\` and settings. An update replaces the program (`SakuraWarsV.exe`) and the DLLs
+beside it and leaves everything else alone, so copying the new release over the top keeps all of it.
+Deleting the old folder first takes your saves with it, and nothing can bring them back.
 
 On Android, install over 0.1 directly: 0.2 is signed with the same key, so the update is accepted
 and your discs, saves and texture packs stay where they are. Do not uninstall first.
