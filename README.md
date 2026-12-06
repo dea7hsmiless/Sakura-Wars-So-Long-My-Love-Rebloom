@@ -4,7 +4,7 @@
 <p align="center"><strong>Sakura Wars: So Long, My Love, rebuilt to run natively on PC and mobile.</strong><br>
 PlayStation 2 code translated to native C++ — no emulator, no BIOS — for Windows, Linux, Android and iOS.</p>
 
-<p align="center"><a href="https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases">Releases</a> · <a href="docs/RELEASE-HANDOFF.md">Test notes</a> · <a href="#build-from-source">Build from source</a></p>
+<p align="center"><a href="https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases">Releases</a> · <a href="RELEASE-NOTES-0.3.md">Release notes</a> · <a href="#build-from-source">Build from source</a></p>
 
 <p align="center"><a href="https://recomplauncher.com/game/sakura-wars-so-long-my-love-rebloom"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
 
@@ -53,7 +53,7 @@ Get the latest packages from [Releases](https://github.com/dea7hsmiless/Sakura-W
 | Android | [Rebloom-0.3-android-arm64.apk](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.3-android-arm64.apk) | Android 9+ arm64; Vulkan GPU with 7+ storage buffers; debug-signed sideload |
 | iOS | [Rebloom-0.3-ios-unsigned.ipa](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/Rebloom-0.3-ios-unsigned.ipa) | iOS 16.4+ arm64; unsigned — sign with your own certificate |
 
-[SHA256SUMS.txt](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/SHA256SUMS.txt)
+[SHA256SUMS-0.3.txt](https://github.com/dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom/releases/latest/download/SHA256SUMS-0.3.txt)
 is attached to every release. The source code is in the GitHub repository.
 
 [RecompLauncher](https://recomplauncher.com) can install the release, check your discs and start
@@ -191,11 +191,11 @@ It fails if the save paths ever move back inside the files a release replaces, o
 risk before.
 
 Build details are in `Rebloom-0.1-Windows-x86_64/source/REBUILD.md`,
-`BUILDING.md` and `RESULTS.md`.
+`BUILDING.md` and `REBUILD.md`.
 
 ## Verify your download
 
-Download `SHA256SUMS.txt` next to your package.
+Download `SHA256SUMS-0.3.txt` next to your package.
 
 Windows (PowerShell):
 
@@ -206,7 +206,7 @@ Get-FileHash .\Rebloom-0.3-Windows-x86_64.zip -Algorithm SHA256
 Linux:
 
 ```sh
-sha256sum -c SHA256SUMS.txt --ignore-missing
+sha256sum -c SHA256SUMS-0.3.txt --ignore-missing
 ```
 
 The repository also includes `Verify-Rebloom.ps1`.
