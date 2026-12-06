@@ -132,7 +132,9 @@ def main() -> int:
 
     dist = HERE / "dist"
     dist.mkdir(parents=True, exist_ok=True)
-    ipa = dist / "Rebloom-0.2-ios-unsigned.ipa"
+    # The IPA is named after the plist, so a version bump is one edit in Info.plist.
+    version = plistlib.load(open(HERE / "Info.plist", "rb"))["CFBundleShortVersionString"]
+    ipa = dist / f"Rebloom-{version}-ios-unsigned.ipa"
     if ipa.exists():
         ipa.unlink()
     with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:

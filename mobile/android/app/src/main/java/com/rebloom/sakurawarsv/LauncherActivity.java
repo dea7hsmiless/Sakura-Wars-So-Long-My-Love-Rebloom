@@ -58,7 +58,7 @@ public class LauncherActivity extends Activity {
     private static final int INK = Color.rgb(255, 244, 239);
     private static final int MUTED = Color.rgb(227, 189, 205);
     private static final int RED = Color.rgb(201, 79, 109);
-    private static final String VERSION = "0.1";
+    private static final String VERSION = "0.3";
     private static final String[] PAGES = { "Play", "Install", "Settings", "Support", "About" };
 
     private SharedPreferences prefs;
@@ -458,18 +458,26 @@ public class LauncherActivity extends Activity {
         card.addView(label("TEXTURE PACK", 10, true, GOLD));
         File active = activePack();
         int count = TexturePacks.textureCount(active);
+        File dds = active == null ? activeDdsPack() : null;
         String note;
-        if (active == null) {
-            note = pref("textures", "").isEmpty()
-                    ? "No pack installed. A pack is a .zip that contains textures_index.tsv; a folder of loose "
-                      + "PNGs is ignored, and no pack ships with Rebloom."
-                    : "The selected pack has no textures_index.tsv, so the game would ignore it.";
-        } else if (count <= 0) {
-            note = "That pack's textures_index.tsv lists no PNG that is there. Import it again, or turn it off.";
+        if (active == null && dds != null) {
+            note = TexturePacks.countDds(dds) + " PCSX2 replacement textures ready.\n" + dds.getAbsolutePath();
+            card.addView(label(note, 11, false, INK));
         } else {
-            note = count + " replacement textures ready.\n" + active.getAbsolutePath();
+            boolean usable = active != null && count > 0;
+            if (active == null) {
+                note = pref("textures", "").isEmpty()
+                        ? "No pack installed. A pack is a .zip that contains textures_index.tsv, or a folder of "
+                          + "PCSX2 .dds textures. Loose PNGs are ignored, and no pack ships with Rebloom."
+                        : "Selected, but not usable: this folder has no .dds files and no textures_index.tsv, "
+                          + "so the game would run with no pack.";
+            } else if (count <= 0) {
+                note = "That pack's textures_index.tsv lists no PNG that is there. Import it again, or turn it off.";
+            } else {
+                note = count + " replacement textures ready.\n" + active.getAbsolutePath();
+            }
+            card.addView(label(note, 11, false, usable ? INK : MUTED));
         }
-        card.addView(label(note, 11, false, active != null && count > 0 ? INK : MUTED));
 
         TextView install = button("Install .zip...", true, new View.OnClickListener() {
             @Override public void onClick(View v) { choosePack(); }
@@ -592,6 +600,13 @@ public class LauncherActivity extends Activity {
         return TexturePacks.manifestRoot(new File(packDir, value));
     }
 
+    /** The selected PCSX2 .dds pack, or null. Manifest packs are handled by activePack(). */
+    private File activeDdsPack() {
+        String value = pref("textures", "");
+        if (value.isEmpty()) return null;
+        return TexturePacks.pcsx2Root(new File(packDir, value));
+    }
+
     /** Every installed pack that has a manifest, so a second one can be switched to. */
     private List<File> installedPacks() {
         List<File> found = new ArrayList<>();
@@ -600,7 +615,8 @@ public class LauncherActivity extends Activity {
         java.util.Arrays.sort(children);
         for (File child : children)
             if (child.isDirectory() && !child.getName().startsWith(".")
-                    && TexturePacks.manifestRoot(child) != null) found.add(child);
+                    && (TexturePacks.manifestRoot(child) != null
+                        || TexturePacks.pcsx2Root(child) != null)) found.add(child);
         return found;
     }
 
@@ -921,6 +937,7 @@ public class LauncherActivity extends Activity {
             i.putExtra("touch_opacity", pref("touch_opacity", "0.7"));
             i.putExtra("shader", shader.getAbsolutePath());
             File pack = activePack();
+            if (pack == null) pack = activeDdsPack();   // a PCSX2 .dds pack works the same way
             i.putExtra("textures", pack != null ? pack.getAbsolutePath() : "");
             startActivity(i);
         } catch (Exception e) {

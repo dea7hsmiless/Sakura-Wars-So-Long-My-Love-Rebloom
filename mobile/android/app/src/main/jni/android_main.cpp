@@ -5,8 +5,10 @@
 #include <jni.h>
 
 #include <atomic>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 extern int ps2_host_main(int argc, char **argv);
@@ -99,10 +101,32 @@ extern "C" int SDL_main(int argc, char **argv) {
     if (dedither == "1" && !shader.empty()) setenv("PS2_BLIT_SHADER", shader.c_str(), 1);
     if (!controller_db.empty()) setenv("SDL_GAMECONTROLLERCONFIG_FILE", controller_db.c_str(), 1);
     if (!textures.empty()) {
-        setenv("PS2_TEX_OVERRIDE_DIR", textures.c_str(), 1);
-        // The pack was installed by the launcher, so every manifest entry applies even when the zip kept
-        // the author's file timestamps.
-        setenv("PS2_TEX_OVERRIDE_ALL", "1", 1);
+        // Two kinds of pack arrive through the same extra: a folder of PCSX2 .dds files (the runtime
+        // reads it directly) and a manifest pack of PNGs (the override path). Telling them apart here
+        // keeps one intent contract, and stops a .dds pack from being handed to the PNG path, where it
+        // would match nothing and look like "the pack loaded but nothing changed".
+        bool dds = false;
+        {
+            std::error_code ec;
+            std::filesystem::directory_iterator it{std::filesystem::path(textures), ec}, end;
+            for (; !ec && it != end; it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                std::string name = it->path().filename().string();
+                if (name.size() > 4) {
+                    std::string tail = name.substr(name.size() - 4);
+                    for (char &c : tail) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (tail == ".dds") { dds = true; break; }
+                }
+            }
+        }
+        if (dds) {
+            setenv("PS2_TEX_PACK", textures.c_str(), 1);
+        } else {
+            setenv("PS2_TEX_OVERRIDE_DIR", textures.c_str(), 1);
+            // The pack was installed by the launcher, so every manifest entry applies even when the zip kept
+            // the author's file timestamps.
+            setenv("PS2_TEX_OVERRIDE_ALL", "1", 1);
+        }
     }
     if (!dump.empty()) setenv("PS2_DUMP_TEXTURES", dump.c_str(), 1);
 

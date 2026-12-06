@@ -10,7 +10,14 @@
       "label": "Disc 1 of the USA release (English voices), serial SLUS-21927. An .iso, or a .chd.",
       "role": "disc",
       "formats": [{ "type": "file", "extensions": ["iso", "chd"] }],
-      "check": { "iso9660": "SLUS_219.27" }
+      "check": { "iso9660": "SLUS_219.27" },
+      "dumps": [
+        {
+          "name": "Redump: Sakura Wars - So Long, My Love (USA) (Disc 1) (English Voice Over)",
+          "size": 7702773760,
+          "crc32": "8c68b2fa"
+        }
+      ]
     },
     {
       "id": "disc2",
@@ -18,7 +25,14 @@
       "role": "disc",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["iso", "chd"] }],
-      "check": { "iso9660": "SLUS_219.30" }
+      "check": { "iso9660": "SLUS_219.30" },
+      "dumps": [
+        {
+          "name": "Redump: Sakura Wars - So Long, My Love (USA) (Disc 2) (Japanese Voice Over)",
+          "size": 7702380544,
+          "crc32": "0eecb56f"
+        }
+      ]
     }
   ],
 

@@ -65,3 +65,14 @@ Rebloom-0.1-Windows-x86_64/source/Rebloom Launcher.exe
 *.jks
 keystore.properties
 *.keystore
+
+# Release binaries at the repository root: they belong on the release page, not in git.
+# The Android build output and iOS dist folder are already ignored above.
+Rebloom-0.*-android-*.apk
+Rebloom-0.*-ios-unsigned.ipa
+Rebloom-0.*-*.zip
+Rebloom-0.*-*.tar.gz
+Rebloom-0.*-*.AppImage
+
+# Backups made while assembling a release
+*.bak-*

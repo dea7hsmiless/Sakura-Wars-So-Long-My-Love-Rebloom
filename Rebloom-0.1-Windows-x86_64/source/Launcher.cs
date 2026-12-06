@@ -17,18 +17,31 @@ using System.Drawing.Text;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Management;
+using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Rebloom Launcher")]
 [assembly: System.Reflection.AssemblyDescription("Rebloom Launcher - a static recompilation of Sakura Wars V: So Long, My Love (PS2)")]
 [assembly: System.Reflection.AssemblyProduct("Rebloom")]
-[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
 
 namespace SakuraLauncher
 {
+    // The launcher's own version, and the one the release is tagged with. Kept in one place so a
+    // bump cannot leave the About page, the support bundle and the update check disagreeing.
+    static class Build
+    {
+        public const string Version = "0.3";
+        public const string Repo = "dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom";
+        public static string ReleasesApi { get { return "https://api.github.com/repos/" + Repo + "/releases/latest"; } }
+        public static string ReleasesPage { get { return "https://github.com/" + Repo + "/releases"; } }
+    }
+
     static class Palette
     {
         public static Color Bg, Rail, Card, CardEdge, Footer, Gold, Red, Ink, Muted, Good;
@@ -907,6 +920,7 @@ namespace SakuraLauncher
         readonly Dictionary<string, string> ini = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         readonly Label status = new Label();
+        readonly Label updateLine = new Label();
         readonly RichTextBox log = new RichTextBox();
         readonly Panel content = new BufferedPanel();
         readonly List<RoundButton> navigation = new List<RoundButton>();
@@ -1068,10 +1082,23 @@ namespace SakuraLauncher
             shell.Controls.Add(footer, 0, 1);
             shell.SetColumnSpan(footer, 2);
             status.SetBounds(20, 9, 900, 22);
-            status.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
             status.ForeColor = Palette.Muted;
             status.Font = new Font("Segoe UI", 9f);
             footer.Controls.Add(status);
+
+            // Quiet "a newer release is out" line. Hidden until the check actually finds one.
+            // The footer resize handler keeps the two labels from ever overlapping.
+            updateLine.AutoSize = false;
+            updateLine.TextAlign = ContentAlignment.MiddleRight;
+            updateLine.SetBounds(940, 9, 420, 22);
+            updateLine.ForeColor = Palette.Gold;
+            updateLine.Font = new Font("Segoe UI", 9f);
+            updateLine.Cursor = Cursors.Hand;
+            updateLine.Visible = false;
+            updateLine.Click += delegate { Process.Start(new ProcessStartInfo(Build.ReleasesPage) { UseShellExecute = true }); };
+            footer.Controls.Add(updateLine);
+            footer.Resize += delegate { LayoutFooter(footer); };
+            LayoutFooter(footer);
 
             log.ReadOnly = true;
             log.BackColor = Palette.Rail;
@@ -1095,6 +1122,7 @@ namespace SakuraLauncher
 
             ShowHome();
             UpdateStatus();
+            CheckForUpdate();
         }
 
         // ---------- settings ----------
@@ -1873,8 +1901,38 @@ namespace SakuraLauncher
         // install: an archive (.zip, .7z, .rar) or a folder is checked, normalised so the manifest or the .dds files sit at
         // stateDir\textures. The ini keeps only the folder name, so moving the whole install keeps packs working.
 
+        // Why the selected pack cannot be used, or "" when it is fine or none is selected.
+        // Computed from the settings rather than remembered from the Textures page, so Play is
+        // caught even when the player never opened it.
+        string PackProblem()
+        {
+            string chosen = Get("textures", "");
+            if (chosen.Length == 0) return "";
+            if (ActivePack() != null) return "";          // a manifest pack with its PNGs
+            string dds = ActivePcsx2Pack();
+            if (dds != null) return "";                   // a usable PCSX2 folder
+            return "no .dds and no textures_index.tsv under " + Path.Combine(PacksDir, chosen)
+                 + " or one level below it";
+        }
+
+        // One line for the log: what pack, if any, this run will actually use. Written before every
+        // launch so a support bundle answers "did the pack load" without a conversation.
+        string DescribePack()
+        {
+            string chosen = Get("textures", "");
+            if (chosen.Length == 0) return "none selected";
+            string root = ActivePack();
+            if (root != null) return "manifest, " + PackTextureCount(root) + " PNGs, " + root;
+            string dds = ActivePcsx2Pack();
+            if (dds != null) return "PCSX2 .dds, " + PackDdsCount(dds) + " files, " + dds;
+            return "SELECTED BUT UNUSABLE: " + PackProblem();
+        }
+
         string PacksDir { get { return Path.Combine(stateDir, "textures"); } }
         string packError = "";
+        // Set when a pack is selected but cannot be used. Play refuses rather than starting a game
+        // that would look identical to having no pack at all.
+        string packTrouble = "";
 
         // Where textures_index.tsv is, or null. The runtime looks for the manifest in the folder it is given, so the
         // launcher must pass this folder, not the pack's parent.
@@ -1899,6 +1957,7 @@ namespace SakuraLauncher
         // A PCSX2 pack is a folder of .dds files named <TEX0Hash>-<CLUTHash>-...-<bits>.dds, with no manifest.
         // The runtime reads that folder directly. Both the folder itself and the usual PCSX2 layout
         // (textures/replacements) are accepted, so an unzipped PCSX2 pack works without rearranging it.
+        // One extra level is searched too, because an archive usually unpacks to <name>\SLUS-xxxxx\replacements.
         static string Pcsx2Root(string dir)
         {
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
@@ -1911,7 +1970,12 @@ namespace SakuraLauncher
             try
             {
                 foreach (string sub in Directory.GetDirectories(dir))
+                {
                     if (CountDds(sub) > 0) return sub;
+                    // <archive>\<pack name>\replacements - the shape most packs arrive in.
+                    string nested = Path.Combine(sub, "replacements");
+                    if (CountDds(nested) > 0) return nested;
+                }
             }
             catch (Exception) { }
             return null;
@@ -2602,7 +2666,6 @@ namespace SakuraLauncher
                 packNote.SetBounds(24, 58, Math.Max(360, card.Width - 48), 84);
                 packNote.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
                 card.Controls.Add(packNote);
-
                 bool fillingPacks = false;
                 Action refreshPacks = null;
                 refreshPacks = delegate
@@ -2623,18 +2686,42 @@ namespace SakuraLauncher
                         }
                         else
                         {
-                            packNote.Text = Get("textures", "").Length > 0
-                                ? "That folder has no textures_index.tsv and no .dds textures, so the game would ignore it. "
-                                + "A folder of loose PNGs is not a pack."
-                                : "No pack installed. A pack is an archive or folder of either textures_index.tsv plus its "
-                                + "PNGs, or PCSX2 .dds textures. Loose PNGs are ignored, and no pack ships with Rebloom.";
+                            // A folder is selected but nothing usable was found at the path the launcher
+                            // searches. Say exactly where the game looked and what it wanted, because this
+                            // is the case that reads as "the pack loaded but nothing changed".
+                            string chosen = Get("textures", "");
+                            if (chosen.Length > 0)
+                            {
+                                packNote.Text = "Selected, but not usable. The launcher searched "
+                                              + Path.Combine(PacksDir, chosen)
+                                              + " and found no .dds files there, so the game would run with no pack."
+                                              + "\nPut the pack in " + PacksDir + " as <name>\\replacements\\*.dds, "
+                                              + "or use Add folder... to install it. A folder of loose PNGs is not a pack.";
+                                packNote.ForeColor = Palette.Red;
+                                packTrouble = "Selected pack is not usable: no .dds under " + Path.Combine(PacksDir, chosen);
+                            }
+                            else
+                            {
+                                packNote.Text = "No pack installed. A pack is an archive or folder of either textures_index.tsv plus its "
+                                    + "PNGs, or PCSX2 .dds textures. Loose PNGs are ignored, and no pack ships with Rebloom.";
+                                packNote.ForeColor = Palette.Muted;
+                                packTrouble = "";
+                            }
                         }
                     }
                     else if (count <= 0)
+                    {
                         packNote.Text = "That pack's textures_index.tsv lists no PNG that is actually there. "
                                       + "Reinstall the pack, or remove it.";
+                        packNote.ForeColor = Palette.Red;
+                        packTrouble = "Manifest lists no PNG that exists: " + root;
+                    }
                     else
+                    {
                         packNote.Text = count + " replacement textures ready. Installed packs live in " + PacksDir + ".";
+                        packNote.ForeColor = Palette.Muted;
+                        packTrouble = "";
+                    }
                 };
                 packBox.SelectedIndexChanged += delegate
                 {
@@ -2795,6 +2882,217 @@ namespace SakuraLauncher
             UpdateStatus();
         }
 
+        // Keeps the install status on the left and the update line on the right without overlap,
+        // at any window width. When there is no update line the status takes the whole footer.
+        void LayoutFooter(Control footer)
+        {
+            int width = footer.ClientSize.Width;
+            int pad = 20;
+            int gap = 16;
+            int right = updateLine.Visible ? Math.Min(420, Math.Max(0, width / 2)) : 0;
+            updateLine.SetBounds(width - pad - right, 9, right, 22);
+            int statusWidth = width - pad * 2 - (right > 0 ? right + gap : 0);
+            status.SetBounds(pad, 9, Math.Max(0, statusWidth), 22);
+        }
+
+        // ---------- update check ----------
+
+        // Runs once per launch, off the UI thread, and stays quiet unless there is something newer
+        // to say. A failure is never shown: this is a courtesy, not a requirement, and the launcher
+        // must work with no network at all.
+        void CheckForUpdate()
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                string tag = LatestTag();
+                if (tag == null) return;
+                if (CompareVersions(tag, Build.Version) <= 0) return;
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        updateLine.Text = "\u2191  Rebloom " + tag + " is out \u2014 click to open the release page.";
+                        updateLine.Visible = true;
+                        LayoutFooter(updateLine.Parent);
+                        Append("a newer release is available: " + tag);
+                    });
+                }
+                catch (Exception) { }
+            });
+        }
+
+        // Returns the newest release tag (for example "0.3"), or null when it cannot be read.
+        static string LatestTag()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(Build.ReleasesApi);
+                request.UserAgent = "Rebloom-Launcher/" + Build.Version;
+                request.Accept = "application/vnd.github+json";
+                request.Timeout = 6000;
+                request.ReadWriteTimeout = 6000;
+                request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                using (Stream stream = response.GetResponseStream())
+                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    string body = reader.ReadToEnd();
+                    // "tag_name":"v0.3" - parsed by hand so this build needs no JSON library at all.
+                    Match m = Regex.Match(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                    return m.Success ? m.Groups[1].Value.Trim() : null;
+                }
+            }
+            catch (Exception) { return null; }   // offline, rate limited, or no release yet: all fine
+        }
+
+        // Compares "v0.3" / "0.3.1" / "0.3" numerically, component by component. A missing component
+        // counts as zero, so 0.3 and 0.3.0 are the same version.
+        static int CompareVersions(string a, string b)
+        {
+            string[] left = Clean(a).Split('.');
+            string[] right = Clean(b).Split('.');
+            int count = Math.Max(left.Length, right.Length);
+            for (int i = 0; i < count; i++)
+            {
+                int x = i < left.Length ? Number(left[i]) : 0;
+                int y = i < right.Length ? Number(right[i]) : 0;
+                if (x != y) return x < y ? -1 : 1;
+            }
+            return 0;
+        }
+
+        static string Clean(string version)
+        {
+            if (string.IsNullOrEmpty(version)) return "0";
+            string s = version.Trim();
+            if (s.Length > 0 && (s[0] == 'v' || s[0] == 'V')) s = s.Substring(1);
+            int dash = s.IndexOfAny(new char[] { '-', '+' });
+            return dash >= 0 ? s.Substring(0, dash) : s;
+        }
+
+        static int Number(string part)
+        {
+            int value;
+            return int.TryParse(part, out value) && value > 0 ? value : 0;
+        }
+
+        // ---------- support bundle ----------
+
+        // One click writes everything an issue report needs into a single zip on the Desktop.
+        // Deliberately excludes saves, disc images and the game data folder: this is for diagnosis,
+        // and handing someone a save file by accident would be a bad trade for a convenience.
+        void WriteSupportBundle()
+        {
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd-HHmm");
+            string path;
+            try
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                path = Path.Combine(desktop, "Rebloom-support-" + stamp + ".zip");
+            }
+            catch (Exception ex)
+            {
+                Append("support bundle failed: " + ex.Message);
+                return;
+            }
+
+            try
+            {
+                using (FileStream file = new FileStream(path, FileMode.Create, FileAccess.Write))
+                using (ZipArchive zip = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    AddText(zip, "version.txt", Describe());
+                    AddText(zip, "settings.txt", DescribeSettings());
+                    AddText(zip, "launcher-log.txt", log.Text);
+                    AddFile(zip, "recomplauncher.json", Path.Combine(baseDir, "recomplauncher.json"));
+                    AddFile(zip, "game-log.txt", Path.Combine(GameDir, "logs", "rebloom.log"));
+
+                    string logs = Path.Combine(GameDir, "logs");
+                    if (Directory.Exists(logs))
+                    {
+                        int added = 0;
+                        foreach (string f in Directory.GetFiles(logs, "*.txt"))
+                        {
+                            if (added++ >= 8) break;   // a cap, so a long history cannot make a huge zip
+                            AddFile(zip, "game-logs/" + Path.GetFileName(f), f);
+                        }
+                    }
+                }
+                Append("support bundle written: " + path);
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Append("support bundle failed: " + ex.Message);
+                MessageBox.Show(this, "Could not write the support bundle.\n\n" + ex.Message,
+                                "Support bundle", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        static void AddText(ZipArchive zip, string name, string text)
+        {
+            ZipArchiveEntry entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+            using (Stream s = entry.Open())
+            using (StreamWriter w = new StreamWriter(s, new UTF8Encoding(false))) w.Write(text ?? "");
+        }
+
+        static void AddFile(ZipArchive zip, string name, string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return;
+                ZipArchiveEntry entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+                using (Stream to = entry.Open())
+                using (FileStream from = File.OpenRead(path)) from.CopyTo(to);
+            }
+            catch { }   // a locked or unreadable file must not sink the whole bundle
+        }
+
+        string Describe()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("Rebloom Launcher " + Build.Version);
+            sb.AppendLine("launcher file version: " + Application.ProductVersion);
+            sb.AppendLine("when: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz"));
+            sb.AppendLine("os: " + Environment.OSVersion + "  (" + (Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit") + ")");
+            sb.AppendLine("clr: " + Environment.Version);
+            sb.AppendLine("cpus: " + Environment.ProcessorCount);
+            sb.AppendLine("culture: " + System.Globalization.CultureInfo.CurrentCulture.Name);
+            sb.AppendLine("ui scale: " + UiScale.ToString("0.##"));
+            sb.AppendLine("mode: " + (IsPortable ? "portable (game\\ beside the launcher)" : "checkout (toolkit folder)"));
+            sb.AppendLine("root: " + Root);
+            sb.AppendLine("runner: " + Runner + "  present=" + File.Exists(Runner));
+            sb.AppendLine("game: " + GameDir);
+            sb.AppendLine("disc en: " + DiscEn + "  present=" + File.Exists(DiscEn));
+            sb.AppendLine("disc jp: " + DiscJp + "  present=" + File.Exists(DiscJp));
+            sb.AppendLine("language: " + Language);
+            sb.AppendLine("game running: " + GameRunning());
+            sb.AppendLine("texture pack: " + DescribePack());
+            sb.AppendLine();
+            sb.AppendLine("graphics:");
+            try
+            {
+                ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT Name, DriverVersion, AdapterRAM FROM Win32_VideoController");
+                foreach (ManagementObject mo in searcher.Get())
+                {
+                    sb.AppendLine("  gpu: " + mo["Name"] + "  driver " + mo["DriverVersion"] + "  vram " + mo["AdapterRAM"]);
+                    mo.Dispose();
+                }
+            }
+            catch (Exception ex) { sb.AppendLine("  gpu: unavailable (" + ex.Message + ")"); }
+            return sb.ToString();
+        }
+
+        string DescribeSettings()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("; launcher.ini as loaded, with paths left as written");
+            foreach (KeyValuePair<string, string> pair in ini) sb.AppendLine(pair.Key + "=" + pair.Value);
+            return sb.ToString();
+        }
+
         void ShowSupport()
         {
             Panel p = Standard("Support", "Support & activity", "What the launcher did, and where things are. Nothing is uploaded.");
@@ -2810,12 +3108,13 @@ namespace SakuraLauncher
             ButtonAt(p, "Copy diagnostics", 36, 190, 200, delegate { CopyDiagnostics(); }, false);
             ButtonAt(p, "Clear log", 250, 190, 130, delegate { log.Clear(); }, false);
             ButtonAt(p, "Clear cache", 394, 190, 150, delegate { ClearCache(); }, false);
+            ButtonAt(p, "Write support bundle", 558, 190, 210, delegate { WriteSupportBundle(); }, true);
 
-            Label cache = LabelAt("Code and VU caches: " + (CacheBytes() >> 20).ToString("N0") + " MB. Clearing them is safe; the first run afterwards is slower.", 9.5f, false);
-            cache.ForeColor = Palette.Muted;
-            cache.SetBounds(36, 246, Math.Max(600, content.Width - 72), 24);
-            cache.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(cache);
+            Label bundle = LabelAt("Support bundle writes version, settings, logs and GPU details to a zip on your Desktop. Saves and disc images are never included.", 9.5f, false);
+            bundle.ForeColor = Palette.Muted;
+            bundle.SetBounds(36, 246, Math.Max(600, content.Width - 72), 24);
+            bundle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            p.Controls.Add(bundle);
 
             log.SetBounds(36, 282, Math.Max(600, content.Width - 72), Math.Max(180, content.Height - 322));
             log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
@@ -2883,7 +3182,7 @@ namespace SakuraLauncher
             Label copy = LabelAt(
                 "Rebloom is a community static recompilation of Sakura Wars V: So Long, My Love.\n\n" +
                 "Built on ps2-native-recomp by exoteric33, which is built on ps2-web-recomp by Samir Nuri.\n\n" +
-                "Launcher 0.1. No game data, disc image or BIOS is included; use your own discs.\n" +
+                "Launcher " + Build.Version + ". No game data, disc image or BIOS is included; use your own discs.\n" +
                 "Not affiliated with Sega or Red Entertainment.",
                 11f, false);
             copy.SetBounds(38, 140, 800, 170);
@@ -2891,6 +3190,7 @@ namespace SakuraLauncher
             ButtonAt(p, "Features & credits", 36, 330, 230, delegate { OpenDocument(Path.Combine(baseDir, "README.md")); }, false);
             ButtonAt(p, "Third-party notices", 276, 330, 210, delegate { OpenDocument(Path.Combine(baseDir, "THIRD-PARTY.md")); }, false);
             ButtonAt(p, "License", 496, 330, 150, delegate { OpenDocument(Path.Combine(baseDir, "LICENSE")); }, false);
+            ButtonAt(p, "Releases", 656, 330, 150, delegate { Process.Start(new ProcessStartInfo(Build.ReleasesPage) { UseShellExecute = true }); }, false);
         }
 
         void OpenDocument(string path)
@@ -3096,11 +3396,28 @@ namespace SakuraLauncher
             psi.UseShellExecute = false;
             ApplyEnvironment(psi);
 
+            // A selected pack that resolves to nothing would start a game indistinguishable from
+            // having no pack. Say so once, plainly, and let the player carry on if they meant to.
+            string problem = PackProblem();
+            if (problem.Length > 0)
+            {
+                DialogResult go = MessageBox.Show(this,
+                    "The texture pack is selected but the game cannot use it.\n\n" +
+                    problem + "\n\n" +
+                    "Starting anyway runs the game with NO texture pack.\n\n" +
+                    "Start anyway? Choose No to open Settings > Textures instead.",
+                    "Texture pack", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (go != DialogResult.Yes) { ShowSettingsFor("Textures"); return; }
+                Append("play: continuing WITHOUT a usable texture pack - " + problem);
+                packTrouble = problem;
+            }
+
             try
             {
                 Directory.CreateDirectory(GameDir);   // the runner wants its game folder to exist
                 Directory.CreateDirectory(MemcardDir);
                 Append("play: " + LaunchLine());
+                Append("      texture pack: " + DescribePack());
                 Append("      display: " + (Get("scale", "3").Length > 0 ? Get("scale", "3") + "x" : "game's own resolution") +
                        ", " + (Get("sharp", "").Length > 0 ? "2D filter " + Get("sharp", "") : "game's own 2D filter") +
                        ", aspect " + Get("aspect", "16:9"));

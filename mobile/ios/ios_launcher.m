@@ -10,7 +10,7 @@
 #import "ios_launcher.h"
 
 #ifndef REBLOOM_VERSION
-#define REBLOOM_VERSION "0.1"
+#define REBLOOM_VERSION "0.3"
 #endif
 
 static UIColor *RGB(int hex) {
@@ -97,6 +97,42 @@ static NSString *ActivePack(void) {
     NSString *value = Get(@"textures", @"");
     if (!value.length) return nil;
     return ManifestRoot([TexturesDir() stringByAppendingPathComponent:value]);
+}
+
+// How many .dds files sit directly in a folder. Mirrors the Windows, Linux and Android launchers.
+static int CountDds(NSString *dir) {
+    if (!IsDir(dir)) return 0;
+    NSArray<NSString *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
+    int n = 0;
+    for (NSString *item in items)
+        if ([item.pathExtension.lowercaseString isEqualToString:@"dds"]) n++;
+    return n;
+}
+
+// A folder of PCSX2 .dds replacements, or nil. Checks the folder itself, the usual PCSX2 layout,
+// one level down and sub/replacements - the shape an archive unpacks to.
+static NSString *Pcsx2Root(NSString *dir) {
+    if (!IsDir(dir)) return nil;
+    for (NSString *sub in @[@"", @"replacements", @"textures/replacements", @"textures"]) {
+        NSString *candidate = sub.length ? [dir stringByAppendingPathComponent:sub] : dir;
+        if (CountDds(candidate) > 0) return candidate;
+    }
+    NSArray<NSString *> *children = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
+    for (NSString *child in [children sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *sub = [dir stringByAppendingPathComponent:child];
+        if (!IsDir(sub)) continue;
+        if (CountDds(sub) > 0) return sub;
+        NSString *nested = [sub stringByAppendingPathComponent:@"replacements"];
+        if (CountDds(nested) > 0) return nested;
+    }
+    return nil;
+}
+
+// The selected PCSX2 pack folder, or nil. Manifest packs are handled by ActivePack().
+static NSString *ActiveDdsPack(void) {
+    NSString *value = Get(@"textures", @"");
+    if (!value.length) return nil;
+    return Pcsx2Root([TexturesDir() stringByAppendingPathComponent:value]);
 }
 
 // Manifest lines whose PNG is really there. -1 when there is no manifest at all.
@@ -257,11 +293,28 @@ static NSString *InstallPack(NSURL *url, NSString **why) {
     NSString *problem = UnzipInto(zip, staging);
     NSString *manifest = ManifestRoot(staging);
     if (problem || !manifest) {
+        // Not a manifest pack: accept a PCSX2 .dds pack and flatten it, so the .dds files sit at the
+        // pack root where the runtime and the chooser both look.
+        NSString *ddsRoot = problem ? nil : Pcsx2Root(staging);
+        if (!ddsRoot) {
+            RemoveTree(staging);
+            *why = problem.length ? problem : kPackNoManifest;
+            return nil;
+        }
+        NSString *flat = [packs stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".flat-%08x", arc4random()]];
+        RemoveTree(flat);
+        [fm createDirectoryAtPath:flat withIntermediateDirectories:YES attributes:nil error:nil];
+        NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:ddsRoot error:nil];
+        for (NSString *item in items) {
+            NSString *from = [ddsRoot stringByAppendingPathComponent:item];
+            BOOL dir = NO;
+            if ([fm fileExistsAtPath:from isDirectory:&dir] && !dir)
+                [fm copyItemAtPath:from toPath:[flat stringByAppendingPathComponent:item] error:nil];
+        }
         RemoveTree(staging);
-        *why = problem.length ? problem : kPackNoManifest;
-        return nil;
-    }
-    if (![manifest isEqualToString:staging]) {
+        staging = flat;
+    } else if (![manifest isEqualToString:staging]) {
         NSString *flat = [packs stringByAppendingPathComponent:
             [NSString stringWithFormat:@".flat-%08x", arc4random()]];
         RemoveTree(flat);
@@ -856,18 +909,23 @@ void ios_launcher_receive_url(void *nsurl) {
     [p addArrangedSubview:[self label:@"TEXTURE PACK" size:10 bold:YES color:RGB(0xF5A9C1)]];
     NSString *active = ActivePack();
     int count = PackTextureCount(active);
+    NSString *dds = active ? nil : ActiveDdsPack();
     NSString *note;
-    if (!active) {
+    if (!active && dds) {
+        note = [NSString stringWithFormat:@"%d PCSX2 replacement textures ready.\n%@", CountDds(dds), dds];
+    } else if (!active) {
         note = Get(@"textures", @"").length
-            ? @"The selected pack has no textures_index.tsv, so the game would ignore it."
-            : @"No pack installed. A pack is a .zip that contains textures_index.tsv; a folder of loose PNGs "
-              @"is ignored, and no pack ships with Rebloom.";
+            ? @"Selected, but not usable: this folder has no .dds files and no textures_index.tsv, "
+              @"so the game would run with no pack."
+            : @"No pack installed. A pack is a .zip that contains textures_index.tsv, or a folder of "
+              @"PCSX2 .dds textures. Loose PNGs are ignored, and no pack ships with Rebloom.";
     } else if (count <= 0) {
         note = @"That pack's textures_index.tsv lists no PNG that is there. Install it again, or turn it off.";
     } else {
         note = [NSString stringWithFormat:@"%d replacement textures ready.\n%@", count, active];
     }
-    [p addArrangedSubview:[self label:note size:11 bold:NO color:(active && count > 0) ? RGB(0xFFF4EF) : RGB(0xE3BDCD)]];
+    BOOL usable = (active && count > 0) || (dds != nil);
+    [p addArrangedSubview:[self label:note size:11 bold:NO color:usable ? RGB(0xFFF4EF) : RGB(0xE3BDCD)]];
     [p addArrangedSubview:[self button:@"Install .zip..." action:@selector(choosePack) primary:YES]];
     [p addArrangedSubview:[self button:@"Game's own (none)" action:@selector(clearPack) primary:NO]];
     // With more than one pack installed, offer the switch without going through the picker again.
@@ -879,7 +937,7 @@ void ios_launcher_receive_url(void *nsurl) {
     for (NSString *entry in entries) {
         if ([entry hasPrefix:@"."]) continue;
         NSString *path = [packsRoot stringByAppendingPathComponent:entry];
-        if (!IsDir(path) || !ManifestRoot(path)) continue;
+        if (!IsDir(path) || (!ManifestRoot(path) && !Pcsx2Root(path))) continue;
         if ([entry isEqualToString:current]) continue;
         [others addObject:entry];
     }
@@ -1282,6 +1340,11 @@ void ios_launcher_receive_url(void *nsurl) {
         // Installed by the launcher, so every manifest entry applies even when the zip kept the
         // author's file timestamps.
         setenv("PS2_TEX_OVERRIDE_ALL", "1", 1);
+    } else {
+        // A PCSX2 .dds pack. Without this the game runs with no pack at all, which looked like
+        // "the pack loaded but nothing changed".
+        NSString *dds = ActiveDdsPack();
+        if (dds.length) setenv("PS2_TEX_PACK", dds.fileSystemRepresentation, 1);
     }
     [UIApplication sharedApplication].idleTimerDisabled = YES;
     self.started = YES;

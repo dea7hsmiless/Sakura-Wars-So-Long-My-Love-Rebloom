@@ -50,6 +50,43 @@ final class TexturePacks {
         return null;
     }
 
+    /**
+     * A folder of PCSX2 .dds replacements, or null.
+     *
+     * Checks the folder itself, the usual PCSX2 layout, one level down and sub/replacements - the
+     * shape an archive unpacks to (name/SLUS-xxxxx/replacements/*.dds). Mirrors the Windows and
+     * Linux launchers so the same pack works on every platform.
+     */
+    static File pcsx2Root(File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File[] known = { dir, new File(dir, "replacements"), new File(dir, "textures/replacements"),
+                         new File(dir, "textures") };
+        for (File candidate : known)
+            if (countDds(candidate) > 0) return candidate;
+        File[] children = dir.listFiles();
+        if (children != null) {
+            java.util.Arrays.sort(children);
+            for (File child : children) {
+                if (!child.isDirectory()) continue;
+                if (countDds(child) > 0) return child;
+                File nested = new File(child, "replacements");
+                if (countDds(nested) > 0) return nested;
+            }
+        }
+        return null;
+    }
+
+    /** How many .dds files sit directly in a folder. */
+    static int countDds(File dir) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        File[] files = dir.listFiles();
+        if (files == null) return 0;
+        int n = 0;
+        for (File f : files)
+            if (f.isFile() && f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".dds")) n++;
+        return n;
+    }
+
     /** Manifest lines whose PNG is really there. -1 when there is no manifest at all. */
     static int textureCount(File root) {
         if (root == null) return -1;
@@ -128,8 +165,23 @@ final class TexturePacks {
         try {
             unzipInto(zip, staging);
             File manifest = manifestRoot(staging);
-            if (manifest == null) throw new PackException(NO_MANIFEST);
-            if (!manifest.equals(staging)) {
+            if (manifest == null) {
+                // Not a manifest pack: accept a PCSX2 .dds pack and flatten it so the .dds files sit
+                // at the pack root, where the runtime and the chooser both look for them.
+                File ddsRoot = pcsx2Root(staging);
+                if (ddsRoot == null) throw new PackException(NO_MANIFEST);
+                File flat = new File(packs, ".flat-" + Long.toHexString(System.nanoTime()));
+                deleteTree(flat);
+                flat.mkdirs();
+                File[] items = ddsRoot.listFiles();
+                if (items != null)
+                    for (File item : items)
+                        if (item.isFile()) java.nio.file.Files.copy(item.toPath(),
+                                new File(flat, item.getName()).toPath(),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                deleteTree(staging);
+                staging = flat;
+            } else if (!manifest.equals(staging)) {
                 // The manifest was nested; the runtime wants it at the pack root.
                 File flat = new File(packs, ".flat-" + Long.toHexString(System.nanoTime()));
                 deleteTree(flat);
@@ -156,7 +208,7 @@ final class TexturePacks {
     /** Installs an already-unpacked folder into {@code packs}. */
     static File installFolder(File folder, File packs) throws IOException {
         if (folder == null || !folder.isDirectory()) throw new IOException("not a folder: " + folder);
-        if (manifestRoot(folder) == null) throw new PackException(NO_MANIFEST);
+        if (manifestRoot(folder) == null && pcsx2Root(folder) == null) throw new PackException(NO_MANIFEST);
         packs.mkdirs();
         File target = freeName(packs, safeName(folder.getName()));
         copyTree(folder, target);

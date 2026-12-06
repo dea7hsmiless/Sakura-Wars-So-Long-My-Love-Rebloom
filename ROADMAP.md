@@ -37,7 +37,7 @@ existing packages rebuilt, new tag. Nothing on this list ships inside 0.2 unless
 - [ ] Disc 2 gameplay past boot
 - [ ] Clean Windows account or second PC
 - [ ] Create the GitHub repo/tag and upload the assets
-- [ ] Replace the download table in `RELEASE-PAGE.md` with live URLs
+- [ ] Replace the download table in `RELEASE-PAGE-0.3.md` with live URLs
 
 ## Linux — package built
 
@@ -131,5 +131,5 @@ Both halves work. **Make a pack...** in a launcher's Texture pack section starts
 key. Edit a PNG, keep the size rule (1x, 2x, 4x or 8x), then install the folder. All four launchers
 install a `.zip` or folder, check the manifest and force it on at launch.
 
-`HD-TEXTURES.md` documents the format, the size and alpha rules, what the dump covers and does not,
+`docs/HD-TEXTURES.md` documents the format, the size and alpha rules, what the dump covers and does not,
 and the log lines that prove it worked.

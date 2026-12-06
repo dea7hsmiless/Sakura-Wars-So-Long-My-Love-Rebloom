@@ -22,7 +22,59 @@ from tkinter import filedialog, messagebox, ttk
 
 APP = "Rebloom Launcher"
 TITLE = "Sakura Wars V: So Long, My Love - Rebloom"
-VERSION = "0.2"
+VERSION = "0.3"
+REPO = "dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom"
+RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+
+
+def clean_version(text: str) -> str:
+    """'v0.3' -> '0.3'; a prerelease suffix is dropped so 0.3-rc1 compares as 0.3."""
+    s = (text or "").strip()
+    if s[:1] in ("v", "V"):
+        s = s[1:]
+    for mark in ("-", "+"):
+        if mark in s:
+            s = s.split(mark, 1)[0]
+    return s or "0"
+
+
+def version_parts(text: str) -> list[int]:
+    parts = []
+    for piece in clean_version(text).split("."):
+        try:
+            parts.append(max(0, int(piece)))
+        except ValueError:
+            parts.append(0)
+    return parts
+
+
+def compare_versions(a: str, b: str) -> int:
+    """Same rule as the Windows launcher: missing components are zero."""
+    left, right = version_parts(a), version_parts(b)
+    for i in range(max(len(left), len(right))):
+        x = left[i] if i < len(left) else 0
+        y = right[i] if i < len(right) else 0
+        if x != y:
+            return -1 if x < y else 1
+    return 0
+
+
+def latest_tag(timeout: float = 6.0) -> str | None:
+    """The newest release tag, or None when offline, rate limited or not yet published."""
+    import json
+    import urllib.request
+
+    request = urllib.request.Request(
+        RELEASES_API,
+        headers={"User-Agent": f"Rebloom-Launcher/{VERSION}", "Accept": "application/vnd.github+json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.load(response)
+        return str(data.get("tag_name") or "").strip() or None
+    except Exception:
+        return None
 
 THEMES = {
     "sakura": {
@@ -210,7 +262,7 @@ def pack_texture_count(root: Path | None) -> int:
 
 
 def resolve_pack(base: Path, value: str) -> Path | None:
-    """A stored value is a folder name under base/textures, or a path."""
+    """The folder holding textures_index.tsv, or None."""
     if not value:
         return None
     candidate = Path(value)
@@ -219,6 +271,64 @@ def resolve_pack(base: Path, value: str) -> Path | None:
         if rooted is not None:
             return rooted
     return manifest_root(base / value) or manifest_root(candidate)
+
+
+def pcsx2_root(path: Path | None) -> Path | None:
+    """A folder of PCSX2 .dds replacements, or None.
+
+    Checks the folder itself, the usual PCSX2 layout, one level below, and <sub>/replacements -
+    the shape an archive usually unpacks to (name/SLUS-xxxxx/replacements/*.dds).
+    """
+    if path is None or not path.is_dir():
+        return None
+    for sub in ("", "replacements", "textures/replacements", "textures"):
+        candidate = path / sub if sub else path
+        if _has_dds(candidate):
+            return candidate
+    try:
+        for child in sorted(path.iterdir()):
+            if not child.is_dir():
+                continue
+            if _has_dds(child):
+                return child
+            if _has_dds(child / "replacements"):
+                return child / "replacements"
+    except OSError:
+        pass
+    return None
+
+
+def _has_dds(path: Path) -> bool:
+    """One .dds is enough to tell a pack from something else; do not walk 50,000 files."""
+    try:
+        if not path.is_dir():
+            return False
+        for _entry in path.glob("*.dds"):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def count_dds(path: Path | None) -> int:
+    try:
+        if path is None or not path.is_dir():
+            return 0
+        return sum(1 for _ in path.glob("*.dds"))
+    except OSError:
+        return 0
+
+
+def active_pcsx2_pack(base: Path, value: str) -> Path | None:
+    """The selected PCSX2 pack folder, whether it is installed or an absolute path."""
+    if not value:
+        return None
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        found = pcsx2_root(base / "textures" / value)
+        if found is not None:
+            return found
+    return pcsx2_root(base / value) or pcsx2_root(candidate)
 
 
 def _safe_pack_name(name: str) -> str:
@@ -252,8 +362,20 @@ def install_texture_pack(source: Path, packs: Path) -> tuple[Path | None, str]:
             return None, f"Not a folder or a .zip: {source}"
         manifest = manifest_root(staging)
         if manifest is None:
-            shutil.rmtree(staging, ignore_errors=True)
-            return None, PACK_NO_MANIFEST
+            # Not a manifest pack. Accept a PCSX2 .dds pack too, normalising it so the .dds files
+            # end up where the runtime and the pack chooser both look.
+            pcsx2 = pcsx2_root(staging)
+            if pcsx2 is None:
+                shutil.rmtree(staging, ignore_errors=True)
+                return None, PACK_NO_MANIFEST
+            if pcsx2 != staging:
+                flat = packs / (".flat-" + uuid.uuid4().hex)
+                flat.mkdir(parents=True, exist_ok=True)
+                for item in pcsx2.iterdir():
+                    if item.is_file():
+                        shutil.copy2(item, flat / item.name)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging = flat
         if manifest != staging:
             flat = packs / (".flat-" + uuid.uuid4().hex)
             shutil.copytree(manifest, flat)
@@ -606,8 +728,15 @@ class Launcher:
             # A manifest records the stamps its author's files had. Force every entry so an installed
             # pack applies even when the archive kept those stamps.
             env["PS2_TEX_OVERRIDE_ALL"] = "1"
-        elif self.get("textures", ""):
-            self.log(f"texture pack has no {PACK_MANIFEST}: {self.get('textures', '')}")
+        else:
+            # A PCSX2 pack: a folder of .dds files the runtime reads directly. Without this the
+            # game runs with no pack at all, which looked like "the pack loaded but nothing changed".
+            pcsx2 = active_pcsx2_pack(self.base, self.get("textures", ""))
+            if pcsx2 is not None:
+                env["PS2_TEX_PACK"] = str(pcsx2)
+            elif self.get("textures", ""):
+                self.log(f"texture pack is selected but unusable (no .dds, no {PACK_MANIFEST}): "
+                         f"{self.get('textures', '')}")
         env["PS2_ASPECT"] = self.get("aspect", "16:9")
         env["PS2_EXCLUSIVE_FULLSCREEN"] = "1" if self.get("fs_mode", "exclusive") == "exclusive" else "0"
         if self.get("deinterlace", "off") == "off":
@@ -845,10 +974,46 @@ class Launcher:
         self.status = tk.Label(right, text="", bg=FOOT, fg=MUTED, anchor="w", padx=18, pady=8,
                                font=("DejaVu Sans", 8))
         self.status.pack(side="bottom", fill="x")
+
+        # A quiet "a newer release is out" line, packed away until the check finds one.
+        self.update_label = tk.Label(right, text="", bg=FOOT, fg=GOLD, anchor="e", padx=18,
+                                     font=("DejaVu Sans", 8), cursor="hand2")
+        self.update_label.bind("<Button-1>", lambda _e: self.open_url(RELEASES_PAGE))
+
         self.content = tk.Frame(right, bg=BG)
         self.content.pack(fill="both", expand=True)
 
         self.show_page("home")
+        self.check_for_update()
+
+    def check_for_update(self) -> None:
+        """Asked once per launch, in the background, and silent unless something newer exists."""
+
+        def worker() -> None:
+            tag = latest_tag()
+            if tag and compare_versions(tag, VERSION) > 0:
+                self.root.after(0, lambda: self.announce(tag))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def announce(self, tag: str) -> None:
+        try:
+            self.update_label.configure(text=f"Rebloom {tag} is out — click to open the release page")
+            self.update_label.pack(side="bottom", fill="x", before=self.content)
+            self.log(f"a newer release is available: {tag}")
+        except tk.TclError:
+            pass      # the window went away while the request was in flight
+
+    def open_url(self, url: str) -> None:
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(url)          # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", url])
+            else:
+                subprocess.Popen(["xdg-open", url])
+        except Exception as exc:
+            self.log(f"could not open {url}: {exc}")
 
     def clear(self) -> None:
         for child in self.content.winfo_children():
@@ -1179,11 +1344,18 @@ class Launcher:
         count = pack_texture_count(active)
         if active is None:
             selected = self.get("textures", "")
-            note = ("That folder has no textures_index.tsv, so the game would ignore it. "
-                    "A folder of loose PNGs is not a pack."
-                    if selected else
-                    "No pack installed. A pack is a .zip or folder that contains textures_index.tsv; "
-                    "loose PNGs are ignored, and no pack ships with Rebloom.")
+            pcsx2 = active_pcsx2_pack(self.base, selected)
+            if pcsx2 is not None:
+                note = f"{count_dds(pcsx2)} PCSX2 replacement textures ready - {pcsx2}"
+            elif selected:
+                # Selected but unusable: say where it looked, because this is the case that reads as
+                # "the pack loaded but nothing changed".
+                note = (f"Selected, but not usable. Looked in {self.packs_dir() / selected} and found no .dds "
+                        f"files, so the game would run with no pack. Put the pack in {self.packs_dir()} as "
+                        f"<name>/replacements/*.dds, or use Add folder... to install it.")
+            else:
+                note = ("No pack installed. A pack is a .zip or folder that contains textures_index.tsv, "
+                        "or a folder of PCSX2 .dds textures; loose PNGs are ignored, and no pack ships with Rebloom.")
         elif count <= 0:
             note = "That pack's textures_index.tsv lists no PNG that is there. Reinstall it, or remove it."
         else:
@@ -1264,8 +1436,50 @@ class Launcher:
         self.button(row, "Open game folder", lambda: self.open_path(self.game_dir), width=17).pack(side="left")
         self.button(row, "Open logs", self.open_logs, width=12).pack(side="left", padx=8)
         self.button(row, "Copy diagnostics", self.copy_diag, width=16).pack(side="left")
+        self.button(row, "Write support bundle", self.write_bundle, width=20).pack(side="left", padx=8)
         tk.Label(inner, text=self.diagnostics(), bg=CARD, fg=MUTED, font=("DejaVu Sans", 8),
                  justify="left", anchor="w").pack(fill="x", pady=(12, 0))
+        tk.Label(inner, text="Support bundle writes version, settings and logs to a zip on your Desktop. "
+                             "Memory cards and disc images are never included.",
+                 bg=CARD, fg=MUTED, font=("DejaVu Sans", 8), justify="left", anchor="w").pack(fill="x", pady=(6, 0))
+
+    def write_bundle(self) -> None:
+        """One zip with everything an issue report needs. Saves and discs are never included."""
+        import platform
+        from datetime import datetime
+
+        stamp = datetime.now().strftime("%Y-%m-%d-%H%M")
+        desktop = Path.home() / "Desktop"
+        if not desktop.is_dir():
+            desktop = Path.home()          # no Desktop on a minimal install: put it in $HOME
+        target = desktop / f"Rebloom-support-{stamp}.zip"
+        try:
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as bundle:
+                bundle.writestr("version.txt",
+                                f"{APP} {VERSION}\n"
+                                f"when: {datetime.now().isoformat(timespec='seconds')}\n"
+                                f"os: {platform.platform()}\n"
+                                f"kernel: {platform.release()}\n"
+                                f"machine: {platform.machine()}\n"
+                                f"python: {platform.python_version()}\n")
+                bundle.writestr("settings.txt",
+                                "\n".join(f"{k}={v}" for k, v in self.ini.items()) + "\n")
+                bundle.writestr("launcher-log.txt", "\n".join(self.log_lines) + "\n")
+                manifest = self.base / "recomplauncher.json"
+                if manifest.is_file():
+                    bundle.write(manifest, "recomplauncher.json")
+                logs = self.game_dir / "logs"
+                if logs.is_dir():
+                    for i, item in enumerate(sorted(logs.glob("*.txt"))):
+                        if i >= 8:
+                            break          # a cap, so a long history cannot make a huge zip
+                        bundle.write(item, f"game-logs/{item.name}")
+            self.log(f"support bundle written: {target}")
+            messagebox.showinfo(APP, f"Support bundle written to:\n{target}")
+            self.open_path(desktop)
+        except OSError as exc:
+            self.log(f"support bundle failed: {exc}")
+            messagebox.showwarning(APP, f"Could not write the support bundle.\n\n{exc}")
 
     def diagnostics(self) -> str:
         return (f"{APP} {VERSION}\n"
