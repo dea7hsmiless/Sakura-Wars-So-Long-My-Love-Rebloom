@@ -1,0 +1,36 @@
+REBLOOM 0.4 LOCAL HANDOFF
+
+PRIORITY / USER REQUEST
+User selected Example I as best. Make a local 0.4 folder and subtitle source changes; keep commits local. User reports uppercase T and lowercase t look bad. Remaining usage is limited: prioritize this handoff. Do not push, tag or publish.
+
+WHAT IS CONFIRMED
+I = internal resolution3x +4x vector-font replacement + de-dither off + Sharp look with0.07 sharpening; original subtitle outlines retained. At downscaled output, the shader's reduction branch can bypass the Sharp path. Do not promise0.07 is always applied at3x.
+The Disc2 subtitle font is separately drawn (PSMT4), not baked into the movie. A PCSX2 dump of the original font replaced at1x produced a BYTE-IDENTICAL frame. This confirms the replacement key and alpha conventions. DDS alpha must remain in GS range0..128 for this shipped runtime: normalizing it to255 makes lettering heavier.
+A new font is CONFIRMED POSSIBLE: Arial-based4x replacement loaded in native runs and was preferred by user as I. Noto Sans alternative also loaded at4x and rendered the same subtitle scenes; comparison evidence included. It is not merely a proposed path. Existing glyph UV positions/bounds are retained. No new subtitle text renderer was implemented.
+
+T/t STATUS - DO NOT CLAIM FIXED
+Uppercase T and lowercase t were inspected in both atlas and rendered Th-the / Taiga scenes. Their character mapping is not obviously absent/swapped. The generator squeezes individual vector glyph ink bounds into original per-character rectangles; glyph shape and pixel-grid fitting can look odd. Original Arial t has an angled top. Noto is a tested alternative, NOT user-approved and NOT a verified T/t fix. Keep I as selected baseline until reviewed. See evidence/I-versus-Noto-Tt.png and Tt-atlas-inspection.png.
+
+LOCAL SOURCE / BUILD STATE
+source/ is a local clone of Rebloom main. tools/subtitle-font contains font generator, gentle presentation shader, glyph layout, validation record, and upstream Noto Sans font+license. Generator requires user-provided original512x128 atlas and local TTF; do not commit original game texture dumps or discs. Example:
+python tools/subtitle-font/build_subtitle_font.py --atlas PATH_TO_ORIGINAL_PCSX2_FONT.png --font tools/subtitle-font/fonts/NotoSans-Regular.ttf --output OUTPUT_DIR
+The original replacement filename is27ff11f6317f47e4-20c700f0a35a9eeb-00001e54.dds. It is a4x atlas2048x512. Backslash retains original yen-style glyph in this prototype.
+Source commits are LOCAL ONLY. Do not push. A separate untouched-baseline runtime worktree was created at work/rebloom04-runtime, branch codex/rebloom04-subtitles, base2416dbd. No runtime patch was completed there. Existing C:/recomp/ps2-native-recomp has an unrelated dirty gpu.cpp; DO NOT overwrite it. Original release build/runtime source is C:/Users/Donte/.codex/worktrees/rebloom-textures/ps2-native-recomp, clean when inspected. Build cache: build/texture-fix. Public repo runtime-patch already documents base9a69495 + texture patch.
+
+PACKAGE STATUS
+Rebloom-0.4-Windows-x86_64/ is a PRIVATE STAGING preview using copied0.3 executable, DLLs and launcher. It does NOT contain a rebuilt0.4 native runtime or launcher. Do not publish it as version-consistent0.4. No discs, player saves or movie-start state were packaged. Preview CMDs accept a user's Disc2 ISO and store a separate preview memory card under this folder. They use only the selected font pack, NOT a user's large HD texture pack. Existing normal installation and saves were not modified.
+
+REMAINING RELEASE WORK
+1. User review of T/t and I-vs-Noto alternative. If a different font is chosen, retain bounds/spacing and verify all punctuation/case/accented characters; only printable ASCII is currently mapped. Do not claim full Unicode coverage.
+2. Integrate a selectable subtitle profile into launcher; do not silently overwrite selected user texture pack. Current PS2_TEX_PACK accepts one directory. Preferred runtime extension: independent subtitle overlay indexed ahead of primary pack, respecting explicit off; implement and test separately. No such extension is present yet.
+3. Rebuild launcher/runtime with consistent0.4 version and provenance. Preserve base0.3 binaries until replacement verified. No mobile/Linux0.4 build exists.
+4. Regression: replay subtitle frames15200,15400,15600 and dialogue17200; test startup without save state, title/options, bright/dark backgrounds, transitions, both voice discs, user pack coexistence, disable/fallback.
+5. Font source for I is local Windows Arial; alternate Noto Sans and its upstream license are in source. This is private staging, not a public redistributable release approval.
+
+TEST FIXTURE (OUTSIDE PACKAGE)
+Workspace work/video-study/run/movie-start.state at frame15000. Isolated test memory cards, native logs and captures are under work/video-study/run and work/video-study/font-tests. E/I and alternative test launchers remain under outputs/video-comparison. Original install:
+C:/Users/Donte/Desktop/Rebloom-0.3-release-fixed/Rebloom-0.3-Windows-x86_64/Rebloom-0.3-Windows-x86_64
+Disc2 opening after title/New Game. Test native runner supports --load-state, --frames, --frame-at, --frames-dir. Raw framebuffer captures precede presentation shader; never call them final screenshots. Offscreen WGSL comparisons reproduce actual presentation on captured current/previous buffers, excluding UI overlay; evidence states that limitation.
+
+FINDINGS THAT PREVENT FALSE FIXES
+PCSX2 shows the same multi-pass striped subtitle outline in the exact scene. Removing outline draws isolates clean white glyph; lighter outline was tested but user chose original-outline I. Texture-cache bypass produced identical image. Neither changing Soft/Sharpest nor increasing internal resolution alone solved it. De-dither adds strong softness at1x; at3x the downsampling branch can skip de-dither entirely. Do not claim universal decoder corruption.
