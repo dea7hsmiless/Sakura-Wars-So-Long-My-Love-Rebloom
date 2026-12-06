@@ -257,7 +257,7 @@
     {
       "id": "subtitle_outline",
       "label": "Outline thickness",
-      "group": "Subtitles",
+      "group": "Movie subtitles",
       "in": "main",
       "choices": [
         {
@@ -286,7 +286,7 @@
     {
       "id": "subtitle_color",
       "label": "Subtitle text color",
-      "group": "Subtitles",
+      "group": "Movie subtitles",
       "in": "main",
       "choices": [
         {
@@ -321,7 +321,7 @@
     {
       "id": "subtitle_outline_color",
       "label": "Subtitle outline color",
-      "group": "Subtitles",
+      "group": "Movie subtitles",
       "in": "main",
       "choices": [
         {
@@ -345,6 +345,134 @@
       ],
       "defaults": {
         "subtitle_outline_color": "000000"
+      }
+    },
+    {
+      "id": "dialogue_style",
+      "label": "Appearance",
+      "group": "In-game dialogue",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Original (default)",
+          "set": {
+            "dialogue_style": "original"
+          }
+        },
+        {
+          "label": "Custom",
+          "set": {
+            "dialogue_style": "custom"
+          }
+        }
+      ],
+      "defaults": {
+        "dialogue_style": "original"
+      }
+    },
+    {
+      "id": "dialogue_color",
+      "label": "Text color",
+      "group": "In-game dialogue",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Black",
+          "set": {
+            "dialogue_color": "000000"
+          }
+        },
+        {
+          "label": "White",
+          "set": {
+            "dialogue_color": "FFFFFF"
+          }
+        },
+        {
+          "label": "Warm white",
+          "set": {
+            "dialogue_color": "FFF4DC"
+          }
+        },
+        {
+          "label": "Yellow",
+          "set": {
+            "dialogue_color": "FFE066"
+          }
+        },
+        {
+          "label": "Cyan",
+          "set": {
+            "dialogue_color": "A8EBFF"
+          }
+        }
+      ],
+      "defaults": {
+        "dialogue_color": "000000"
+      }
+    },
+    {
+      "id": "dialogue_outline_color",
+      "label": "Outline color",
+      "group": "In-game dialogue",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Warm white",
+          "set": {
+            "dialogue_outline_color": "FFF4DC"
+          }
+        },
+        {
+          "label": "Black",
+          "set": {
+            "dialogue_outline_color": "000000"
+          }
+        },
+        {
+          "label": "Dark blue",
+          "set": {
+            "dialogue_outline_color": "101C38"
+          }
+        },
+        {
+          "label": "Burgundy",
+          "set": {
+            "dialogue_outline_color": "381020"
+          }
+        }
+      ],
+      "defaults": {
+        "dialogue_outline_color": "FFF4DC"
+      }
+    },
+    {
+      "id": "dialogue_outline",
+      "label": "Outline thickness",
+      "group": "In-game dialogue",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Thin",
+          "set": {
+            "dialogue_outline": "thin"
+          }
+        },
+        {
+          "label": "Small",
+          "set": {
+            "dialogue_outline": "small"
+          }
+        },
+        {
+          "label": "Strong",
+          "set": {
+            "dialogue_outline": "strong"
+          }
+        }
+      ],
+      "defaults": {
+        "dialogue_outline": "thin"
       }
     }
   ],

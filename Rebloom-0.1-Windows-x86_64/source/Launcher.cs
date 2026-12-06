@@ -2599,7 +2599,7 @@ namespace SakuraLauncher
             // scroll panel is 532 px tall from y = 88, so a card taller than that is cut off at the bottom and
             // its last controls cannot be reached without scrolling: size it to fit.
             card.SetBounds(228, 140, Math.Min(760, Math.Max(560, content.Width - 264)),
-                cat == "Display" ? 540 : cat == "Graphics" ? 566 : cat == "Textures" ? 300 : 460);
+                cat == "Display" ? 540 : cat == "Graphics" ? 566 : cat == "Textures" ? 300 : cat == "Subtitles" ? 600 : 460);
             card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             p.Controls.Add(card);
 
@@ -2625,16 +2625,20 @@ namespace SakuraLauncher
             }
             else if (cat == "Subtitles")
             {
-                Choice(card, ref y, "Outline thickness", "subtitle_outline",
+                Choice(card, ref y, "Movie outline", "subtitle_outline",
                     new string[] { "Thin", "Small (default)", "Strong" },
                     new string[] { "thin", "small", "strong" }, "small");
-                Choice(card, ref y, "Text color", "subtitle_color",
+                Choice(card, ref y, "Movie text color", "subtitle_color",
                     new string[] { "White", "Warm white", "Yellow", "Cyan" },
                     new string[] { "FFFFFF", "FFF4DC", "FFE066", "A8EBFF" }, "FFFFFF");
-                Choice(card, ref y, "Outline color", "subtitle_outline_color",
+                Choice(card, ref y, "Movie outline color", "subtitle_outline_color",
                     new string[] { "Black", "Dark blue", "Burgundy" },
                     new string[] { "000000", "101C38", "381020" }, "000000");
-                Label note = LabelAt("Clean movie subtitles are enabled by default. Changes apply the next time you start the game.", 9.5f, false);
+                Choice(card, ref y, "Dialogue appearance", "dialogue_style", new string[] { "Original (default)", "Custom" }, new string[] { "original", "custom" }, "original");
+                Choice(card, ref y, "Dialogue text color", "dialogue_color", new string[] { "Black", "White", "Warm white", "Yellow", "Cyan" }, new string[] { "000000", "FFFFFF", "FFF4DC", "FFE066", "A8EBFF" }, "000000");
+                Choice(card, ref y, "Dialogue outline color", "dialogue_outline_color", new string[] { "Warm white", "Black", "Dark blue", "Burgundy" }, new string[] { "FFF4DC", "000000", "101C38", "381020" }, "FFF4DC");
+                Choice(card, ref y, "Dialogue outline", "dialogue_outline", new string[] { "Thin", "Small", "Strong" }, new string[] { "thin", "small", "strong" }, "thin");
+                Label note = LabelAt("Movies use clean subtitles. Dialogue keeps its original appearance unless Custom is selected. Restart the game after changes.", 9.5f, false);
                 note.ForeColor = Palette.Muted;
                 note.SetBounds(24, y + 4, Math.Max(380, card.Width - 48), 60);
                 note.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -3376,6 +3380,11 @@ namespace SakuraLauncher
             psi.EnvironmentVariables["PS2_SUBTITLE_OUTLINE"] = weight == "thin" || weight == "strong" ? weight : "small";
             psi.EnvironmentVariables["PS2_SUBTITLE_COLOR"] = SubtitleColor(Get("subtitle_color", "FFFFFF"), "FFFFFF");
             psi.EnvironmentVariables["PS2_SUBTITLE_OUTLINE_COLOR"] = SubtitleColor(Get("subtitle_outline_color", "000000"), "000000");
+            psi.EnvironmentVariables["PS2_DIALOGUE_STYLE"] = Get("dialogue_style", "original") == "custom" ? "custom" : "original";
+            psi.EnvironmentVariables["PS2_DIALOGUE_COLOR"] = SubtitleColor(Get("dialogue_color", "000000"), "000000");
+            psi.EnvironmentVariables["PS2_DIALOGUE_OUTLINE_COLOR"] = SubtitleColor(Get("dialogue_outline_color", "FFF4DC"), "FFF4DC");
+            string dialogueWeight = Get("dialogue_outline", "thin");
+            psi.EnvironmentVariables["PS2_DIALOGUE_OUTLINE"] = dialogueWeight == "strong" || dialogueWeight == "small" ? dialogueWeight : "thin";
             psi.EnvironmentVariables.Remove("PS2_GS_SHADER");
             psi.EnvironmentVariables["PS2_ASPECT"] = Get("aspect", "16:9");
             psi.EnvironmentVariables["PS2_EXCLUSIVE_FULLSCREEN"] = Get("fs_mode", "exclusive") == "exclusive" ? "1" : "0";
