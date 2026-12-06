@@ -13,6 +13,9 @@
   "launcher_settings_environment_test": true,
   "launcher_render_inspected": true,
   "other_platforms_built": false,
-  "runtime_commit": "d01a42481093cc872c6e8964d21e2c8778cd63bd",
-  "default_matches_old_R_byte_for_byte": false
+  "runtime_commit": "c73104c8220eb1fd0407d673e4749e98a3e1148a",
+  "default_matches_old_R_byte_for_byte": false,
+  "fresh_boot_full_pack_frame3400_verified": true,
+  "fresh_boot_glyph_rows_identical": true,
+  "fresh_boot_alias": "830237960a2e72f3"
 }

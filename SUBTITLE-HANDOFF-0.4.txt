@@ -11,7 +11,7 @@ LOCAL SOURCE
 Rebloom repository: C:\Users\Donte\Documents\Codex\2026-11-24\h\outputs\Rebloom-0.4-local\source
 branch codex/rebloom-0.4-subtitle-preview; latest commit in BUILD-MANIFEST.json.
 Runtime repository: C:\Users\Donte\Documents\Codex\2026-11-24\h\work\rebloom04-runtime
-branch codex/rebloom04-subtitles; commit d01a42481093cc872c6e8964d21e2c8778cd63bd
+branch codex/rebloom04-subtitles; commit c73104c8220eb1fd0407d673e4749e98a3e1148a
 Runtime base: 2416dbd8a985f50962c0d8658c6a5d8a3346917e.
 Use runtime-source.bundle to obtain the exact source including the base. Or apply source/runtime-patch/rebloom-subtitles-0.4.patch to clean2416dbd. This is incremental over the existing texture fix, NOT over upstream9a69495. Historical Q/R experimental patches are superseded; DO NOT stack them on the integrated patch.
 Existing C:/recomp/ps2-native-recomp has unrelated dirty gpu.cpp. DO NOT overwrite or revert it. Original clean release source/cache at C:/Users/Donte/.codex/worktrees/rebloom-textures/ps2-native-recomp was read, not modified.
@@ -49,7 +49,7 @@ Checked regular dialogue17200 unchanged versus I. Launcher reflection test check
 Windows DX12 only. NOT confirmed: Linux/Vulkan/Android/iOS builds, full playthrough, all subtitle pages/characters, both voice discs, fades/transitions, all resolution/aspect combinations, full performance, experimental hardware rendering path. Two scenes are strong evidence, not exhaustive regression coverage.
 
 OTHER PLATFORM AGENT - REQUIRED WORK
-1. Clone runtime-source.bundle and check out d01a42481093cc872c6e8964d21e2c8778cd63bd; inspect integrated patch, do not use historical fixed-address shader experiments.
+1. Clone runtime-source.bundle and check out c73104c8220eb1fd0407d673e4749e98a3e1148a; inspect integrated patch, do not use historical fixed-address shader experiments.
 2. Rebuild native runtime for each platform, including re-embedding the modified GS shader. No stale prebuilt libps2runtime.a or generated gs_wgsl.cpp.
 3. Package the exact selected DDS under each app's readable resource/data directory. Set PS2_SUBTITLE_PACK to that absolute directory before graphics init. Do not overwrite the user's primary texture pack setting. Mobile resource paths need extraction or direct filesystem assets as appropriate.
 4. Add the same three subtitle controls (no off) to Linux, Android and iOS launcher/settings; persist keys and translate to environment contract. Windows implementation is reference. These other-platform UI changes have NOT been made in this task.
@@ -64,3 +64,11 @@ PUBLICATION STATUS
 No push, GitHub release edit, tag or upload performed. Source bundles include local commits for continuation. This handoff identifies unfinished platform work explicitly.
 
 FINAL STARTUP CHECK: packaged Windows runner booted Disc2 from a fresh isolated memory card without checkpoint and reached frame600, exit0. No full fresh-start movie replay claimed. Integrated patch reverse-apply check and git diff --check passed.
+
+FRESH-BOOT FIX - REQUIRED UPDATE
+Latest runtime commit: c73104c8220eb1fd0407d673e4749e98a3e1148a. This supersedes d01a424. Rebuild all other platforms from this commit or the updated incremental patch.
+User reproduced old striped subtitles with the full50461-file graphics pack in a normal launch. Checkpoint captures alone missed it. Audit showed font requests rejected as rendered pages (key0). The movie writes share a coarse VRAM page with font blocks. The fix permits an exact-block identity walk for PSMT4/512x128 subtitle candidates; later GPU readback must still match a full known content hash and palette/format/region. It does not generally enable render-target replacements.
+Fresh boot also has full texture hash830237960a2e72f3 instead of27ff11f6317f47e4. A temporary diagnostic atlas dump confirmed glyph alpha is BYTE-IDENTICAL in rows0..99; all756 differing alpha pixels lie in unused rows100..127. Registered the second full content hash as an alias for the same overlay, retaining the palette check. Diagnostic dump code was removed from the installed build. No fixed-address bypass added.
+Verification: replayed the user's recorded fresh launch in isolated memory-card copies with the actual full texture pack. Frame3400 before/after clearly changes from striped original-style lettering to clean one-border lettering. Replay deliberately capped at3450 before the3967-frame recording ends; replay exit4 therefore means early frame-limit termination, not full recording success. This was a fresh-boot trace, not the old checkpoint test. Evidence: evidence/fresh-boot-fix.png.
+Adjusted the user's look3/deinterlaceblend to tested look4/deinterlaceoff, preserving texture pack, colors, outline and disc selection. These picture settings can soften text, but were not the cause of the missing font treatment. At downscaled output the look branch may be bypassed. Do not claim filtering alone fixed this regression. User may still change picture preferences; no forced hidden override was added.
+Only launcher settings were changed; memory cards and discs untouched. Native executable replaced; launcher UI version unchanged0.4. All commits remain local.

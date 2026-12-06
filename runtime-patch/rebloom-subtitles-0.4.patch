@@ -1,5 +1,5 @@
 diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
-index 7f9b290..68c8bb0 100644
+index 7f9b290..8df1980 100644
 --- a/runtime/src/gs/gpu/gpu.cpp
 +++ b/runtime/src/gs/gpu/gpu.cpp
 @@ -1418,6 +1418,7 @@ std::vector<std::uint64_t> g_tracked_tex_keys;
@@ -10,7 +10,15 @@ index 7f9b290..68c8bb0 100644
      std::string path;              // the .dds
      std::uint32_t declared_w = 0, declared_h = 0;   // the console size the name states
      std::uint32_t psm = 0;
-@@ -1864,12 +1865,11 @@ void init_pack() {
+@@ -1425,6 +1426,7 @@ struct PackEntry {
+ };
+ std::unordered_map<std::uint64_t, std::vector<PackEntry>> g_pack_index;  // TEX0 hash -> files
+ bool g_pack_enabled = false;
++bool g_subtitle_overlay = false;
+ std::size_t g_pack_files = 0;
+ 
+ // Draw state captured for a lookup resolved at frame end. Reading VRAM during
+@@ -1864,12 +1866,12 @@ void init_pack() {
      g_pack_files = 0;
  
      std::string dir = os::env("PS2_TEX_PACK");
@@ -20,6 +28,7 @@ index 7f9b290..68c8bb0 100644
 -    }
 +    // Subtitle overlay is independent of a selected graphics pack.
 +    std::string subtitle_dir = os::env("PS2_SUBTITLE_PACK");
++    g_subtitle_overlay = !subtitle_dir.empty();
 +    const bool primary_off = dir == "0";
      std::error_code ec;
 -    if (dir.empty() || dir == "0") {
@@ -27,7 +36,7 @@ index 7f9b290..68c8bb0 100644
          // No folder named: look where a PCSX2 installation would keep them, then beside the game,
          // then in the game's own data folder, which is where the launchers install a pack.
          for (const char *cand : {"textures/replacements", "../textures/replacements",
-@@ -1882,7 +1882,7 @@ void init_pack() {
+@@ -1882,7 +1884,7 @@ void init_pack() {
              ec.clear();
          }
      }
@@ -36,7 +45,7 @@ index 7f9b290..68c8bb0 100644
          // The launchers install a pack as data/textures/<serial>/replacements or
          // data/textures/<name>/<serial>/replacements. Take the first folder that holds .dds files,
          // two levels down at most.
-@@ -1909,30 +1909,31 @@ void init_pack() {
+@@ -1909,30 +1911,38 @@ void init_pack() {
              }
          }
      }
@@ -83,13 +92,53 @@ index 7f9b290..68c8bb0 100644
 +            e.declared_w = parsed.effective_width(); e.declared_h = parsed.effective_height();
 +            e.psm = parsed.psm; e.name = parsed;
 +            e.subtitle_font = folder.second && font;
++            // Fresh boot: same glyph alpha in rows0..99, different unused tail.
++            // Both full texture hashes still require the exact palette/format/region.
++            if (e.subtitle_font) {
++                auto movie_variant = e;
++                movie_variant.name.tex0_hash = 0x830237960a2e72f3ull;
++                g_pack_index[0x830237960a2e72f3ull].push_back(std::move(movie_variant));
++            }
 +            g_pack_index[parsed.tex0_hash].push_back(std::move(e));
 +            ++g_pack_files;
 +        }
      }
      if (g_pack_files) {
          g_pack_enabled = true;
-@@ -3018,7 +3019,13 @@ void plan_decodes(std::uint32_t prims) {
+@@ -2105,10 +2115,22 @@ std::shared_ptr<std::vector<ps2::gs::pcsx2pack::Image>> cached_pack_mips(const s
+ // address is reused constantly; caching only by address leaves stale artwork.
+ std::uint64_t pack_request_key(const std::uint32_t* w, std::uint32_t width, std::uint32_t height, const std::uint32_t* mip = nullptr) {
+     std::uint64_t id = 0;
+-    if (!texture_id(w, id)) return 0; // render targets are not replacement textures
++    const bool uploaded = texture_id(w, id);
++    if (!uploaded) {
++        // Movie writes can mark an entire shared page as rendered while the font's
++        // own blocks remain untouched. Recheck only the subtitle atlas shape using
++        // exact block identities; the later readback still verifies content/palette.
++        if (!g_subtitle_overlay || w[14] != PSMT4 || width != 512u || height != 128u) return 0;
++        id = mix64(mix64(w[12], w[13]), w[14]);
++        bool drawn = false;
++        for_cells(w + 25, 0, 0, width - 1, height - 1,
++                  [&](std::uint32_t block, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
++                      id = mix64(id, block_id(block, drawn));
++                  });
++    }
+     // The game re-uploads some identical pictures every frame. Their upload
+     // content key is stable even when the decode cache assigns a new generation.
+-    if (const auto it = g_place_key.find(w[12] & 0x3fffu); it != g_place_key.end()) id = it->second;
++    if (const auto it = g_place_key.find(w[12] & 0x3fffu); uploaded && it != g_place_key.end()) id = it->second;
+     auto key = mix64(pack_place_key(w[12], w[14], width, height), id);
+     for (int k : {7, 13, 16, 17, 18, 19, 20}) key = mix64(key, w[k]);
+     if (mip && mip[0]) {
+@@ -2819,6 +2841,7 @@ void resolve_pack_requests() {
+                     colors[i] = (w[16] == PSMCT16 || w[16] == PSMCT16S) ? pack_expand16(raw, w) : raw;
+                 }
+                 palette_hash = pack_clut_hash(colors.data(), count);
++
+             }
+             if (!os::env("PS2_PACK_TRACE").empty()) {
+                 static unsigned traced = 0;
+@@ -3018,7 +3041,13 @@ void plan_decodes(std::uint32_t prims) {
              const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
              const auto* mip = b.mips.size() >= (static_cast<std::size_t>(i) + 1) * kMipWords ? b.mips.data() + i * kMipWords : nullptr;
              const std::uint32_t ov = resolve_tex_override(w, 1u << tw, 1u << th, mip);
@@ -104,7 +153,7 @@ index 7f9b290..68c8bb0 100644
          }
      }
      if (!g_decode) return;
-@@ -5518,8 +5525,22 @@ static bool compile_pipelines() {
+@@ -5518,8 +5547,22 @@ static bool compile_pipelines() {
              std::fprintf(stderr, "[gpu] PS2_GS_SHADER: cannot read %s, using the built-in shader\n", path.c_str());
          }
      }
