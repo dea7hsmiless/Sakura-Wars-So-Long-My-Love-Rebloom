@@ -1,48 +1,66 @@
-REBLOOM 0.4 LOCAL HANDOFF
+REBLOOM 0.4 - CURRENT BUILD HANDOFF
+Updated 2026-12-06. This document supersedes the historical I/M/Q/R preview notes.
 
-PRIORITY / USER REQUEST
-User selected Example I as best. Make a local 0.4 folder and subtitle source changes; keep commits local. User reports uppercase T and lowercase t look bad. Remaining usage is limited: prioritize this handoff. Do not push, tag or publish.
+USER DECISIONS
+Clean movie subtitles with the small outline are the default. NO off switch. Launcher controls only: outline thickness, text color, outline color. User approved the clean Q appearance and preferred R's small outline. Keep all commits local. Do not push, tag, upload, or publish. Other platforms are assigned to a different agent.
 
-WHAT IS CONFIRMED
-I = internal resolution3x +4x vector-font replacement + de-dither off + Sharp look with0.07 sharpening; original subtitle outlines retained. At downscaled output, the shader's reduction branch can bypass the Sharp path. Do not promise0.07 is always applied at3x.
-The Disc2 subtitle font is separately drawn (PSMT4), not baked into the movie. A PCSX2 dump of the original font replaced at1x produced a BYTE-IDENTICAL frame. This confirms the replacement key and alpha conventions. DDS alpha must remain in GS range0..128 for this shipped runtime: normalizing it to255 makes lettering heavier.
-A new font is CONFIRMED POSSIBLE: Arial-based4x replacement loaded in native runs and was preferred by user as I. Noto Sans alternative also loaded at4x and rendered the same subtitle scenes; comparison evidence included. It is not merely a proposed path. Existing glyph UV positions/bounds are retained. No new subtitle text renderer was implemented.
+DELIVERABLE
+Desktop/Rebloom-0.4-release/Rebloom-0.4-Windows-x86_64 is the newly built Windows package. Open Rebloom Launcher.exe, import your discs, Settings > Subtitles. No discs, saves, or states included; old 0.3 installation untouched. Do not copy an old launcher over this build. Source and runtime bundles are alongside this handoff. These are local candidate artifacts, not a published release.
 
-T/t STATUS - DO NOT CLAIM FIXED
-Uppercase T and lowercase t were inspected in both atlas and rendered Th-the / Taiga scenes. Their character mapping is not obviously absent/swapped. The generator squeezes individual vector glyph ink bounds into original per-character rectangles; glyph shape and pixel-grid fitting can look odd. Original Arial t has an angled top. Noto is a tested alternative, NOT user-approved and NOT a verified T/t fix. Keep I as selected baseline until reviewed. See evidence/I-versus-Noto-Tt.png and Tt-atlas-inspection.png.
+LOCAL SOURCE
+Rebloom repository: C:\Users\Donte\Documents\Codex\2026-11-24\h\outputs\Rebloom-0.4-local\source
+branch codex/rebloom-0.4-subtitle-preview; latest commit in BUILD-MANIFEST.json.
+Runtime repository: C:\Users\Donte\Documents\Codex\2026-11-24\h\work\rebloom04-runtime
+branch codex/rebloom04-subtitles; commit d01a42481093cc872c6e8964d21e2c8778cd63bd
+Runtime base: 2416dbd8a985f50962c0d8658c6a5d8a3346917e.
+Use runtime-source.bundle to obtain the exact source including the base. Or apply source/runtime-patch/rebloom-subtitles-0.4.patch to clean2416dbd. This is incremental over the existing texture fix, NOT over upstream9a69495. Historical Q/R experimental patches are superseded; DO NOT stack them on the integrated patch.
+Existing C:/recomp/ps2-native-recomp has unrelated dirty gpu.cpp. DO NOT overwrite or revert it. Original clean release source/cache at C:/Users/Donte/.codex/worktrees/rebloom-textures/ps2-native-recomp was read, not modified.
 
-LOCAL SOURCE / BUILD STATE
-source/ is a local clone of Rebloom main. tools/subtitle-font contains font generator, gentle presentation shader, glyph layout, validation record, and upstream Noto Sans font+license. Generator requires user-provided original512x128 atlas and local TTF; do not commit original game texture dumps or discs. Example:
-python tools/subtitle-font/build_subtitle_font.py --atlas PATH_TO_ORIGINAL_PCSX2_FONT.png --font tools/subtitle-font/fonts/NotoSans-Regular.ttf --output OUTPUT_DIR
-The original replacement filename is27ff11f6317f47e4-20c700f0a35a9eeb-00001e54.dds. It is a4x atlas2048x512. Backslash retains original yen-style glyph in this prototype.
-Source commits are LOCAL ONLY. Do not push. A separate untouched-baseline runtime worktree was created at work/rebloom04-runtime, branch codex/rebloom04-subtitles, base2416dbd. No runtime patch was completed there. Existing C:/recomp/ps2-native-recomp has an unrelated dirty gpu.cpp; DO NOT overwrite it. Original release build/runtime source is C:/Users/Donte/.codex/worktrees/rebloom-textures/ps2-native-recomp, clean when inspected. Build cache: build/texture-fix. Public repo runtime-patch already documents base9a69495 + texture patch.
+IMPLEMENTATION
+Runtime gpu.cpp indexes PS2_SUBTITLE_PACK independently, before the user's PS2_TEX_PACK. The subtitle overlay accepts only the exact confirmed filename27ff11f6317f47e4-20c700f0a35a9eeb-00001e54.dds. Selection still requires content hash, palette, format, dimensions, region. Only a matched overlay entry sets setup flag65536 (F_SUBTITLE). No fixed texture address gates the integrated shader. A primary texture pack's similarly named font is not flagged as a subtitle overlay. PS2_TEX_PACK=0 disables the graphics pack but not the subtitle overlay.
+GS shader uses bilinear sampling for matched subtitle glyphs, suppresses repeated dark vertex-color draws, and constructs one border from eight neighboring alpha samples inside the light glyph draw. Default radius1.0 original texel, matching R's intent. Flag remains in Setup through sampling. Default white RGB and black edge. Original draw timing/position/alpha behavior retained; border can be clipped to original glyph geometry.
+The integrated base shader is newer than the exploratory R override: default subtitle captures are visually clean but NOT byte-identical to R. Regular dialogue frame17200 IS byte-identical. No claim that all possible subtitle draws are covered.
 
-PACKAGE STATUS
-Rebloom-0.4-Windows-x86_64/ is a PRIVATE STAGING preview using copied0.3 executable, DLLs and launcher. It does NOT contain a rebuilt0.4 native runtime or launcher. Do not publish it as version-consistent0.4. No discs, player saves or movie-start state were packaged. Preview CMDs accept a user's Disc2 ISO and store a separate preview memory card under this folder. They use only the selected font pack, NOT a user's large HD texture pack. Existing normal installation and saves were not modified.
+CROSS-PLATFORM CONTRACT - SET BEFORE GPU INITIALIZATION
+PS2_SUBTITLE_PACK = absolute path to packaged subtitles/font directory (mandatory launcher default, no user toggle).
+PS2_SUBTITLE_OUTLINE = thin | small | strong; radii0.7/1.0/1.3. Invalid values fall back to small.
+PS2_SUBTITLE_COLOR = six hexadecimal RGB digits, no #; defaultFFFFFF.
+PS2_SUBTITLE_OUTLINE_COLOR = same format; default000000.
+Invalid colors retain defaults. gpu.cpp substitutes validated constants into built-in shader text at compile time. Settings take effect at next game start, not live.
+Windows ini keys: subtitle_outline=small, subtitle_color=FFFFFF, subtitle_outline_color=000000.
+Text choices WhiteFFFFFF / Warm whiteFFF4DC / YellowFFE066 / CyanA8EBFF.
+Edge choices Black000000 / Dark blue101C38 / Burgundy381020.
+No off choice for outlines or clean subtitles. Existing game-controlled subtitle timing remains intact.
+Default Windows presentation: scale3, look4, deinterlaceoff, dedither0; game/blit-subtitles-gentle.wgsl. Downscaling can bypass Sharp strength0.07. Do not promise sharpening always applies.
 
-REMAINING RELEASE WORK
-1. User review of T/t and I-vs-Noto alternative. If a different font is chosen, retain bounds/spacing and verify all punctuation/case/accented characters; only printable ASCII is currently mapped. Do not claim full Unicode coverage.
-2. Integrate a selectable subtitle profile into launcher; do not silently overwrite selected user texture pack. Current PS2_TEX_PACK accepts one directory. Preferred runtime extension: independent subtitle overlay indexed ahead of primary pack, respecting explicit off; implement and test separately. No such extension is present yet.
-3. Rebuild launcher/runtime with consistent0.4 version and provenance. Preserve base0.3 binaries until replacement verified. No mobile/Linux0.4 build exists.
-4. Regression: replay subtitle frames15200,15400,15600 and dialogue17200; test startup without save state, title/options, bright/dark backgrounds, transitions, both voice discs, user pack coexistence, disable/fallback.
-5. Font source for I is local Windows Arial; alternate Noto Sans and its upstream license are in source. This is private staging, not a public redistributable release approval.
+FONT ASSET
+Use the exact packaged subtitles/font DDS for parity; it is the user-selected I Arial-based4x atlas (2048x512). Alpha must stay GS range0..128. DO NOT normalize to255. It is a raster atlas generated from vector glyphs, not direct vector text rendering. The T/t improvement is primarily the cleaner outline; do not claim a separate verified character-remapping fix. Printable ASCII only confirmed; backslash retains the original yen-style glyph. No full Unicode/accent verification.
+Generator source: tools/subtitle-font/build_subtitle_font.py. I = default mode using local C:/Windows/Fonts/arial.ttf and the user's original512x128 atlas. --preserve-proportions=M was not selected. --original-tt is an experimental alternative, not selected. Noto TTF+OFL provided as an unapproved alternative; Arial TTF is not bundled. Font provenance/redistribution review is still needed before public publication; this package is local. Do not silently substitute Noto for the selected font.
+Original atlas fixture: work/video-study/pcsx2-test/textures/SLUS-21930/dumps/27ff11f6317f47e4-20c700f0a35a9eeb-00001e54.png (not committed or packaged).
 
-TEST FIXTURE (OUTSIDE PACKAGE)
-Workspace work/video-study/run/movie-start.state at frame15000. Isolated test memory cards, native logs and captures are under work/video-study/run and work/video-study/font-tests. E/I and alternative test launchers remain under outputs/video-comparison. Original install:
-C:/Users/Donte/Desktop/Rebloom-0.3-release-fixed/Rebloom-0.3-Windows-x86_64/Rebloom-0.3-Windows-x86_64
-Disc2 opening after title/New Game. Test native runner supports --load-state, --frames, --frame-at, --frames-dir. Raw framebuffer captures precede presentation shader; never call them final screenshots. Offscreen WGSL comparisons reproduce actual presentation on captured current/previous buffers, excluding UI overlay; evidence states that limitation.
+WINDOWS BUILD PROVENANCE
+Launcher compiled from the committed Launcher.cs using .NET Framework4 csc, version0.4.0.0; source Build-Launcher.ps1 -NoShortcut -OutPath <destination>.
+Native runner incrementally rebuilt: compiled modified gpu.cpp and generated gs_wgsl.cpp with LLVM-MinGW, replaced those two members in a private copy of clean2416dbd libps2runtime.a, then linked against cached unchanged host/game objects. Full command record and script in build-work. No modification of the original build cache. The executable is newly linked, not the reused0.3 preview binary. No full clean-from-scratch Windows rebuild was performed.
+Work/build-rebloom04.py performs compilation/archive update and records original link command. work/build-rebloom04/link-args.json records actual final link args. Rebuilding from a fresh checkout should use normal upstream build plus existing generated Sakura5 code; cross-platform build scripts already describe that flow.
 
-FINDINGS THAT PREVENT FALSE FIXES
-PCSX2 shows the same multi-pass striped subtitle outline in the exact scene. Removing outline draws isolates clean white glyph; lighter outline was tested but user chose original-outline I. Texture-cache bypass produced identical image. Neither changing Soft/Sharpest nor increasing internal resolution alone solved it. De-dither adds strong softness at1x; at3x the downsampling branch can skip de-dither entirely. Do not claim universal decoder corruption.
+VALIDATION COMPLETED
+Native Direct3D12 runs loaded the overlay and reached frame17200 from frame15000 checkpoint, default and Yellow+Dark blue+Strong. Second run also selected a primary original-font pack: confirmed overlay font took priority. No global PS2_GS_SHADER override used. Both runs exit0. Inspected actual WGSL presentation offscreen at15600: white/black default and yellow/blue stronger outline. Offscreen images exclude UI overlays and are not direct window screenshots.
+Checked regular dialogue17200 unchanged versus I. Launcher reflection test checked default values, saved ini-to-process environment mapping, and visually inspected the rendered Settings > Subtitles page. Tests used isolated work/launcher04-test and isolated memory cards.
+Windows DX12 only. NOT confirmed: Linux/Vulkan/Android/iOS builds, full playthrough, all subtitle pages/characters, both voice discs, fades/transitions, all resolution/aspect combinations, full performance, experimental hardware rendering path. Two scenes are strong evidence, not exhaustive regression coverage.
 
-PROPORTIONAL FONT EXPERIMENT - M
-Test M uses --preserve-proportions: each glyph is uniformly scaled to fit its existing ink rectangle, centered horizontally and aligned to its original bottom edge. Game spacing and UVs are unchanged. This is not a shared font baseline/metrics renderer; per-glyph scale may still differ. Native checkpoint capture passed at 3x through frame17200 with live4x DDS replacement loaded. Actual presentation WGSL rendered offscreen at frame15600, excluding overlays. The still comparison is not a clear improvement; repeated original outline remains rough. User has not approved M. I remains selected. Test launcher: outputs/video-comparison/M - proportional subtitles 3x.cmd. No normal install files were changed.
-Next investigation: separate subtitle outline rendering and glyph sampling; native output-resolution/SDF text rendering is not yet implemented or verified.
+OTHER PLATFORM AGENT - REQUIRED WORK
+1. Clone runtime-source.bundle and check out d01a42481093cc872c6e8964d21e2c8778cd63bd; inspect integrated patch, do not use historical fixed-address shader experiments.
+2. Rebuild native runtime for each platform, including re-embedding the modified GS shader. No stale prebuilt libps2runtime.a or generated gs_wgsl.cpp.
+3. Package the exact selected DDS under each app's readable resource/data directory. Set PS2_SUBTITLE_PACK to that absolute directory before graphics init. Do not overwrite the user's primary texture pack setting. Mobile resource paths need extraction or direct filesystem assets as appropriate.
+4. Add the same three subtitle controls (no off) to Linux, Android and iOS launcher/settings; persist keys and translate to environment contract. Windows implementation is reference. These other-platform UI changes have NOT been made in this task.
+5. Bump platform versions to0.4 and rebuild artifacts using source/linux and source/mobile existing build docs/scripts. Runtime patch applies to native source before platform compilation. iOS/Android scripts use REBLOOM_ROOT to choose the checkout; do not point them at dirty C:/recomp checkout.
+6. Verify default and a colored profile, restart persistence, normal dialogue, transitions, dark/bright backgrounds, both discs, graphics pack coexistence, and fallback when a different texture/palette occupies former font address. Confirm draw flag's match survives platform-specific shader generation. Do not offer a subtitle disable option.
+7. Replace stale packaging manifests/checksums, record exact commits and toolchain, keep all commits local unless user changes instruction.
 
-SINGLE BORDER EXPERIMENT - Q
-I retained over M as font baseline. N forced bilinear sampling only for the HD subtitle font; O added 0.65 original outline opacity. Neither removed the striped structure. P suppressed original dark draws, revealing clean light glyphs but poor contrast on bright clothing. Q suppresses those dark draws and generates an eight-neighbor atlas-alpha border of radius0.7 original texel inside the light glyph draw, with bilinear replacement sampling. On frames15400 and15600 it visibly removes the repeated outline stripes and is the recommended next playback candidate. Not a full vector renderer or a release-ready default.
-All N/O/P/Q native captures passed through17200 with the replacement loaded. Native difference bounds were confined to the subtitle area in15400/15600; checked regular dialogue frame17200 is byte-identical to I. Two Q final-presentation WGSL renders were inspected offscreen; not direct window screenshots. See evidence/single-border.
-Q limitations: identification is scene-specific PSMT4+tbp34DF, dark/light vertex-color heuristic, no content-hash guard. Other scenes may relocate/reuse that address; must gate to verified font identity before release. Border is clipped to original glyph geometry, other languages/accents unverified, fades/transitions/full performance unverified, extra texture reads. Do not enable universally or call this a general PS2 rendering fix. I remains safe selected baseline; Q is experimental preview. No normal installation changes. Patch in tools/subtitle-font/experiments/Q-single-border.patch; packaged experimental shader override and separate Q launchers available. No runtime binary rebuilt and nothing pushed.
+TEST FIXTURE / EVIDENCE
+Disc2 opening after title/New Game, Windows. Private checkpoint work/video-study/run/movie-start.state (frame15000), no state bundled. User-owned Disc2 ISO remains in the original desktop0.3 install/discs. Captures/logs work/video-study/font-tests/release04-default* and release04-yellow-strong*. Scripts work/test-release04-runtime.py and work/render-release04.py. Frames15400 Pleased to meet you;15600 Th-the pleasure;17200 normal dialogue. Raw PPM captures precede final presentation. Evidence folder holds rendered comparisons and launcher page.
 
-R SMALL OUTLINE REFINEMENT
-User liked Q and requested a small outline. R increases the generated border radius from0.7 to1.0 original texel, retaining Q font/sampling and suppression of old dark outline draws. Native checkpoint run through17200 passed; regular dialogue17200 remains byte-identical to I. Offscreen final-presentation comparison15600 inspected: slightly stronger border, no repeated stripe pattern. R is the current requested playback candidate; broader Q limitations still apply and this is not production integration. Separate R launchers and experimental shader packaged; original installed game untouched.
+PUBLICATION STATUS
+No push, GitHub release edit, tag or upload performed. Source bundles include local commits for continuation. This handoff identifies unfinished platform work explicitly.
+
+FINAL STARTUP CHECK: packaged Windows runner booted Disc2 from a fresh isolated memory card without checkpoint and reached frame600, exit0. No full fresh-start movie replay claimed. Integrated patch reverse-apply check and git diff --check passed.

@@ -27,8 +27,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Rebloom Launcher")]
 [assembly: System.Reflection.AssemblyDescription("Rebloom Launcher - a static recompilation of Sakura Wars V: So Long, My Love (PS2)")]
 [assembly: System.Reflection.AssemblyProduct("Rebloom")]
-[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.4.0.0")]
 
 namespace SakuraLauncher
 {
@@ -36,7 +36,7 @@ namespace SakuraLauncher
     // bump cannot leave the About page, the support bundle and the update check disagreeing.
     static class Build
     {
-        public const string Version = "0.3";
+        public const string Version = "0.4";
         public const string Repo = "dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom";
         public static string ReleasesApi { get { return "https://api.github.com/repos/" + Repo + "/releases/latest"; } }
         public static string ReleasesPage { get { return "https://github.com/" + Repo + "/releases"; } }
@@ -2576,12 +2576,13 @@ namespace SakuraLauncher
             string help = cat == "Game" ? "Language, the memory card and where things live."
                         : cat == "Advanced" ? "Diagnostics. Change these only when something is wrong."
                         : cat == "Controls" ? "Keyboard and gamepad bindings. The game reads the files when you return to its window."
+                        : cat == "Subtitles" ? "Choose the outline thickness and colors for clean movie subtitles."
                         : cat == "Textures" ? "Replace the game's own textures with a pack. A pack is an archive or folder of either textures_index.tsv plus its PNGs, or PCSX2 .dds textures."
                         : cat == "Display" ? "Display-side options. Launcher colors apply when the launcher reopens. Exclusive full screen is the default; Borderless is the safer choice if it causes trouble."
                         : "Display-side options. The game's own picture is not modified.";
             Panel p = Standard("Settings", "Settings", help);
 
-            string[] categories = { "Display", "Graphics", "Textures", "Controls", "Game", "Advanced" };
+            string[] categories = { "Display", "Graphics", "Subtitles", "Textures", "Controls", "Game", "Advanced" };
             for (int i = 0; i < categories.Length; i++)
             {
                 string name = categories[i];   // the loop variable itself would be captured, and be past the end by the time it is clicked
@@ -2621,6 +2622,23 @@ namespace SakuraLauncher
                     new string[] { "blend", "off" }, "off");
                 Choice(card, ref y, "Launcher colors", "theme", new string[] { "Sakura", "Classic (gold)" },
                     new string[] { "sakura", "classic" }, "sakura");
+            }
+            else if (cat == "Subtitles")
+            {
+                Choice(card, ref y, "Outline thickness", "subtitle_outline",
+                    new string[] { "Thin", "Small (default)", "Strong" },
+                    new string[] { "thin", "small", "strong" }, "small");
+                Choice(card, ref y, "Text color", "subtitle_color",
+                    new string[] { "White", "Warm white", "Yellow", "Cyan" },
+                    new string[] { "FFFFFF", "FFF4DC", "FFE066", "A8EBFF" }, "FFFFFF");
+                Choice(card, ref y, "Outline color", "subtitle_outline_color",
+                    new string[] { "Black", "Dark blue", "Burgundy" },
+                    new string[] { "000000", "101C38", "381020" }, "000000");
+                Label note = LabelAt("Clean movie subtitles are enabled by default. Changes apply the next time you start the game.", 9.5f, false);
+                note.ForeColor = Palette.Muted;
+                note.SetBounds(24, y + 4, Math.Max(380, card.Width - 48), 60);
+                note.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                card.Controls.Add(note);
             }
             else if (cat == "Graphics")
             {
@@ -2819,9 +2837,9 @@ namespace SakuraLauncher
             else
             {
                 int y2 = 150;
-                ButtonAt(card, "De-dither: " + (Get("dedither", "1") == "1" ? "On (temporal)" : "Off"), 24, 24, 260, delegate
+                ButtonAt(card, "De-dither: " + (Get("dedither", "0") == "1" ? "On (temporal)" : "Off"), 24, 24, 260, delegate
                 {
-                    Set("dedither", Get("dedither", "1") == "1" ? "0" : "1");
+                    Set("dedither", Get("dedither", "0") == "1" ? "0" : "1");
                     ShowSettingsFor("Advanced");
                 }, false);
                 Label note = LabelAt("The runner is started with the settings above. If the game will not start, use " +
@@ -3319,6 +3337,13 @@ namespace SakuraLauncher
             return Quote(Runner) + " " + string.Join(" ", LaunchArgs().ToArray());
         }
 
+        static string SubtitleColor(string value, string fallback)
+        {
+            if (value.Length != 6) return fallback;
+            foreach (char ch in value) if (!Uri.IsHexDigit(ch)) return fallback;
+            return value.ToUpperInvariant();
+        }
+
         void ApplyEnvironment(ProcessStartInfo psi)
         {
             // "Game's own" (empty) leaves the variable unset, so keys.ini and the F1 menu keep their values.
@@ -3345,14 +3370,27 @@ namespace SakuraLauncher
                     else Append("texture pack has neither textures_index.tsv nor .dds files: " + ResolvedPath(textures));
                 }
             }
+            // An independent content-matched overlay: never replaces the user's graphics pack.
+            psi.EnvironmentVariables["PS2_SUBTITLE_PACK"] = Path.Combine(baseDir, @"subtitles\font");
+            string weight = Get("subtitle_outline", "small");
+            psi.EnvironmentVariables["PS2_SUBTITLE_OUTLINE"] = weight == "thin" || weight == "strong" ? weight : "small";
+            psi.EnvironmentVariables["PS2_SUBTITLE_COLOR"] = SubtitleColor(Get("subtitle_color", "FFFFFF"), "FFFFFF");
+            psi.EnvironmentVariables["PS2_SUBTITLE_OUTLINE_COLOR"] = SubtitleColor(Get("subtitle_outline_color", "000000"), "000000");
+            psi.EnvironmentVariables.Remove("PS2_GS_SHADER");
             psi.EnvironmentVariables["PS2_ASPECT"] = Get("aspect", "16:9");
             psi.EnvironmentVariables["PS2_EXCLUSIVE_FULLSCREEN"] = Get("fs_mode", "exclusive") == "exclusive" ? "1" : "0";
             if (Get("deinterlace", "off") == "off") psi.EnvironmentVariables["PS2_NO_DEINTERLACE"] = "1";
-            if (Get("dedither", "1") == "1")
+            if (Get("dedither", "0") == "1")
             {
                 string shader = Path.Combine(baseDir, @"game\blit-dedither.wgsl");
                 if (File.Exists(shader)) psi.EnvironmentVariables["PS2_BLIT_SHADER"] = shader;
                 else Append("de-dither shader missing: " + shader);
+            }
+            else
+            {
+                string gentle = Path.Combine(baseDir, @"game\blit-subtitles-gentle.wgsl");
+                if (File.Exists(gentle)) psi.EnvironmentVariables["PS2_BLIT_SHADER"] = gentle;
+                else psi.EnvironmentVariables.Remove("PS2_BLIT_SHADER");
             }
             psi.EnvironmentVariables["PS2_PRESENT_MODE"] = Get("vsync", "fifo");
             psi.EnvironmentVariables["PS2_FRAME_LATENCY"] = Get("latency", "2");

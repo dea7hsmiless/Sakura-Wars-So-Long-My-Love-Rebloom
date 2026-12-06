@@ -1,0 +1,183 @@
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index 7f9b290..68c8bb0 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -1418,6 +1418,7 @@ std::vector<std::uint64_t> g_tracked_tex_keys;
+ // lookup first groups files by texture hash, then verifies palette, format, dimensions and region.
+ // Different palettes of the same indices must remain separate candidates.
+ struct PackEntry {
++    bool subtitle_font = false;
+     std::string path;              // the .dds
+     std::uint32_t declared_w = 0, declared_h = 0;   // the console size the name states
+     std::uint32_t psm = 0;
+@@ -1864,12 +1865,11 @@ void init_pack() {
+     g_pack_files = 0;
+ 
+     std::string dir = os::env("PS2_TEX_PACK");
+-    if (dir == "0") {
+-        std::fprintf(stderr, "[pack] replacements explicitly disabled\n");
+-        return;
+-    }
++    // Subtitle overlay is independent of a selected graphics pack.
++    std::string subtitle_dir = os::env("PS2_SUBTITLE_PACK");
++    const bool primary_off = dir == "0";
+     std::error_code ec;
+-    if (dir.empty() || dir == "0") {
++    if (!primary_off && dir.empty()) {
+         // No folder named: look where a PCSX2 installation would keep them, then beside the game,
+         // then in the game's own data folder, which is where the launchers install a pack.
+         for (const char *cand : {"textures/replacements", "../textures/replacements",
+@@ -1882,7 +1882,7 @@ void init_pack() {
+             ec.clear();
+         }
+     }
+-    if (dir.empty() || dir == "0") {
++    if (!primary_off && dir.empty()) {
+         // The launchers install a pack as data/textures/<serial>/replacements or
+         // data/textures/<name>/<serial>/replacements. Take the first folder that holds .dds files,
+         // two levels down at most.
+@@ -1909,30 +1909,31 @@ void init_pack() {
+             }
+         }
+     }
+-    if (dir.empty() || dir == "0") return;
+-    if (!std::filesystem::is_directory(os::path(dir), ec)) {
+-        std::fprintf(stderr, "[pack] PS2_TEX_PACK is not a folder: %s\n", dir.c_str());
+-        return;
+-    }
+-
+     std::size_t skipped = 0;
+-    for (const auto &entry : std::filesystem::directory_iterator(os::path(dir), ec)) {
+-        if (ec) break;
+-        if (!entry.is_regular_file(ec)) continue;
+-        const std::string name = entry.path().filename().string();
+-        const auto parsed = ps2::gs::pcsx2pack::parse_name(name);
+-        if (!parsed.valid) {
+-            ++skipped;
++    std::vector<std::pair<std::string, bool>> folders;
++    if (!subtitle_dir.empty()) folders.emplace_back(subtitle_dir, true);
++    if (!primary_off && !dir.empty()) folders.emplace_back(dir, false);
++    for (const auto& folder : folders) {
++        ec.clear();
++        if (!std::filesystem::is_directory(os::path(folder.first), ec) || ec) {
++            std::fprintf(stderr, "[pack] folder missing: %s\n", folder.first.c_str());
+             continue;
+         }
+-        PackEntry e;
+-        e.path = os::utf8(entry.path());
+-        e.declared_w = parsed.effective_width();
+-        e.declared_h = parsed.effective_height();
+-        e.psm = parsed.psm;
+-        e.name = parsed;
+-        g_pack_index[parsed.tex0_hash].push_back(std::move(e));
+-        ++g_pack_files;
++        for (const auto& entry : std::filesystem::directory_iterator(os::path(folder.first), ec)) {
++            if (ec) break;
++            if (!entry.is_regular_file(ec)) continue;
++            const std::string name = entry.path().filename().string();
++            const auto parsed = ps2::gs::pcsx2pack::parse_name(name);
++            const bool font = name == "27ff11f6317f47e4-20c700f0a35a9eeb-00001e54.dds";
++            if (!parsed.valid || (folder.second && !font)) { ++skipped; continue; }
++            PackEntry e;
++            e.path = os::utf8(entry.path());
++            e.declared_w = parsed.effective_width(); e.declared_h = parsed.effective_height();
++            e.psm = parsed.psm; e.name = parsed;
++            e.subtitle_font = folder.second && font;
++            g_pack_index[parsed.tex0_hash].push_back(std::move(e));
++            ++g_pack_files;
++        }
+     }
+     if (g_pack_files) {
+         g_pack_enabled = true;
+@@ -3018,7 +3019,13 @@ void plan_decodes(std::uint32_t prims) {
+             const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
+             const auto* mip = b.mips.size() >= (static_cast<std::size_t>(i) + 1) * kMipWords ? b.mips.data() + i * kMipWords : nullptr;
+             const std::uint32_t ov = resolve_tex_override(w, 1u << tw, 1u << th, mip);
+-            if (ov != 0xFFFFFFFFu) w[24] = ov;
++            w[0] &= ~65536u;
++            if (ov != 0xFFFFFFFFu) {
++                w[24] = ov;
++                const auto chosen = g_pack_chosen_at.find(pack_request_key(w, 1u << tw, 1u << th, mip));
++                if (chosen != g_pack_chosen_at.end() && chosen->second && chosen->second->subtitle_font)
++                    w[0] |= 65536u; // content+palette+region matched the private font overlay
++            }
+         }
+     }
+     if (!g_decode) return;
+@@ -5518,8 +5525,22 @@ static bool compile_pipelines() {
+             std::fprintf(stderr, "[gpu] PS2_GS_SHADER: cannot read %s, using the built-in shader\n", path.c_str());
+         }
+     }
++    if (shader_text.empty()) shader_text = kGsShader;
++    const auto replace_constant = [&](const char* from, const std::string& to) {
++        if (const auto pos = shader_text.find(from); pos != std::string::npos) shader_text.replace(pos, std::strlen(from), to);
++    };
++    const auto color_constant = [&](const char* env, const char* from, const char* name) {
++        const auto value = os::env(env);
++        if (value.size() != 6 || value.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return;
++        replace_constant(from, std::string("const ") + name + ": u32 = 0x" + value + "u;");
++    };
++    color_constant("PS2_SUBTITLE_COLOR", "const SUBTITLE_COLOR: u32 = 0xFFFFFFu;", "SUBTITLE_COLOR");
++    color_constant("PS2_SUBTITLE_OUTLINE_COLOR", "const SUBTITLE_OUTLINE_COLOR: u32 = 0x000000u;", "SUBTITLE_OUTLINE_COLOR");
++    const auto weight = os::env("PS2_SUBTITLE_OUTLINE");
++    if (weight == "thin") replace_constant("const SUBTITLE_RADIUS: f32 = 1.0;", "const SUBTITLE_RADIUS: f32 = 0.7;");
++    if (weight == "strong") replace_constant("const SUBTITLE_RADIUS: f32 = 1.0;", "const SUBTITLE_RADIUS: f32 = 1.3;");
+     WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+-    source.code = shader_text.empty() ? view(kGsShader) : WGPUStringView{shader_text.data(), shader_text.size()};
++    source.code = WGPUStringView{shader_text.data(), shader_text.size()};
+     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+     md.nextInChain = &source.chain;
+     // DXC and the other compilers fuse a*b+c differently; with DXC the shader spells the fused sums out (EXPLICIT_FMA in gs.wgsl).
+diff --git a/runtime/src/gs/gpu/gs.wgsl b/runtime/src/gs/gpu/gs.wgsl
+index 303a7c3..c2f64d6 100644
+--- a/runtime/src/gs/gpu/gs.wgsl
++++ b/runtime/src/gs/gpu/gs.wgsl
+@@ -632,6 +632,10 @@ const F_FBA: u32 = 4096u;
+ const F_TCC: u32 = 8192u;
+ const F_BILINEAR: u32 = 16384u;
+ const F_AEM: u32 = 32768u;
++const F_SUBTITLE: u32 = 65536u;
++const SUBTITLE_COLOR: u32 = 0xFFFFFFu;
++const SUBTITLE_OUTLINE_COLOR: u32 = 0x000000u;
++const SUBTITLE_RADIUS: f32 = 1.0;
+ 
+ fn load_setup(at: u32) -> Setup {
+     var s: Setup;
+@@ -951,7 +955,7 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
+             let scale_f = f32(1u << hd_shift);
+             let uhd = uin * scale_f;
+             let vhd = vin * scale_f;
+-            if (!has(s, F_BILINEAR)) {
++            if (!has(s, F_BILINEAR) && !has(s, F_SUBTITLE)) {
+                 return fetch_at(s, texel_x_hd(s, i32(floor(uhd)), hd_shift), texel_y_hd(s, i32(floor(vhd)), hd_shift), k);
+             }
+             let u = uhd - 0.5;
+@@ -1314,6 +1318,20 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
+                 t = blend_levels(t, c, p.frac);
+             }
+         }
++        // Scene-specific prototype: one atlas-derived border on the light glyph draw.
++        if (has(s, F_SUBTITLE) && at.r >= 20.0) {
++            let inner = t >> 24u;
++            var outer = inner;
++            for (var j = 0u; j < 8u; j = j + 1u) {
++                let theta = f32(j) * 0.78539816339;
++                let neighbor = sample(s, u + cos(theta) * SUBTITLE_RADIUS, v + sin(theta) * SUBTITLE_RADIUS, k);
++                outer = max(outer, neighbor >> 24u);
++            }
++            let fill = vec3<u32>((SUBTITLE_COLOR >> 16u) & 255u, (SUBTITLE_COLOR >> 8u) & 255u, SUBTITLE_COLOR & 255u);
++            let edge = vec3<u32>((SUBTITLE_OUTLINE_COLOR >> 16u) & 255u, (SUBTITLE_OUTLINE_COLOR >> 8u) & 255u, SUBTITLE_OUTLINE_COLOR & 255u);
++            let rgb = (fill * inner + edge * (outer - inner)) / max(outer, 1u);
++            t = rgb.r | (rgb.g << 8u) | (rgb.b << 16u) | (outer << 24u);
++        }
+         let tr = i32(t & 0xFFu);
+         let tg = i32((t >> 8u) & 0xFFu);
+         let tb = i32((t >> 16u) & 0xFFu);
+@@ -1718,6 +1736,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
+             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
+         }
+     }
++    if (has(s, F_SUBTITLE) && at.r < 20.0 && at.g < 20.0 && at.b < 20.0) { return; }
+     plot(s, x, y, k, at);
+ }
+ 

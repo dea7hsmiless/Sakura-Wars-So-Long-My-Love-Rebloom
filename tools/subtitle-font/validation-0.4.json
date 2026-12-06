@@ -1,0 +1,18 @@
+{
+  "native_runs": [
+    "release04-default",
+    "release04-yellow-strong"
+  ],
+  "native_exit_codes": [
+    0,
+    0
+  ],
+  "backend": "Direct3D12",
+  "primary_pack_overlap_priority_verified": true,
+  "dialogue_17200_unchanged": true,
+  "launcher_settings_environment_test": true,
+  "launcher_render_inspected": true,
+  "other_platforms_built": false,
+  "runtime_commit": "d01a42481093cc872c6e8964d21e2c8778cd63bd",
+  "default_matches_old_R_byte_for_byte": false
+}

@@ -40,3 +40,7 @@ commit.
 
 If you only want to *play*, you do not need any of this — the release packages already contain the
 built game. This folder exists for people rebuilding it.
+
+## Local 0.4 subtitle update
+
+`rebloom-subtitles-0.4.patch` applies on top of runtime commit `2416dbd8a985f50962c0d8658c6a5d8a3346917e`. It adds a content-matched subtitle overlay, clean border rendering and color/thickness environment controls. See `../SUBTITLE-HANDOFF-0.4.txt` for the exact contract and remaining platform work. Do not stack the historical fixed-address Q/R experimental patches.
