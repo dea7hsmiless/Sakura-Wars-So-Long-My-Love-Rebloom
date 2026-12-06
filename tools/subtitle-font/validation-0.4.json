@@ -13,9 +13,12 @@
   "launcher_settings_environment_test": true,
   "launcher_render_inspected": true,
   "other_platforms_built": false,
-  "runtime_commit": "c73104c8220eb1fd0407d673e4749e98a3e1148a",
+  "runtime_commit": "ace77348e401084a81389f95a99d3771731127d5",
   "default_matches_old_R_byte_for_byte": false,
   "fresh_boot_full_pack_frame3400_verified": true,
   "fresh_boot_glyph_rows_identical": true,
-  "fresh_boot_alias": "830237960a2e72f3"
+  "fresh_boot_alias": "830237960a2e72f3",
+  "latest_user_recording_frame2799_verified": true,
+  "glyph_area_matching": true,
+  "finite_hash_alias_removed": true
 }
