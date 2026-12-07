@@ -99,12 +99,18 @@ def stage_shader(dest_dir: Path, source_root: Path) -> Path:
         "\nIt is versioned at tools/subtitle-font/" + SHADER_NAME)
 
 
-def stage_all(dest_dir: Path, source_root: Path) -> tuple[Path, Path]:
-    return stage_atlas(dest_dir, source_root), stage_shader(dest_dir, source_root)
+def stage_all(assets_root: Path, source_root: Path) -> tuple[Path, Path]:
+    """Stage both assets under an app's `assets/` root, where the packages expect them.
+
+    The atlas goes to `subtitles/font/` (PS2_SUBTITLE_PACK points at that folder) and
+    the shader sits beside blit-dedither.wgsl at the top level.
+    """
+    atlas = stage_atlas(assets_root / "subtitles" / "font", source_root)
+    shader = stage_shader(assets_root, source_root)
+    return atlas, shader
 
 
 if __name__ == "__main__":
-    import sys
     root = Path(__file__).resolve().parents[1]
     atlas, shader = stage_all(root / "mobile" / "build-assets", root)
     print(f"atlas:  {atlas}")

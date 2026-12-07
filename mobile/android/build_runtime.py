@@ -162,9 +162,12 @@ def main() -> int:
     print(f"out:    {OUT}")
     # The app's assets folder needs the derived subtitle atlas and gentle shader. Both are
     # gitignored, so a fresh clone gets them staged here from a release package or an
-    # explicit REBLOOM_SUBTITLE_ATLAS / REBLOOM_SUBTITLE_SHADER.
+    # explicit REBLOOM_SUBTITLE_ATLAS / REBLOOM_SUBTITLE_SHADER. Check both, independently:
+    # staging only one leaves the other missing from the APK.
     arena = ROOT / "mobile" / "android" / "app" / "src" / "main" / "assets"
-    if not (arena / "subtitles" / "font").is_dir() or not any((arena / "subtitles" / "font").glob("*.dds")):
+    have_atlas = (arena / "subtitles" / "font").is_dir() and any((arena / "subtitles" / "font").glob("*.dds"))
+    have_shader = (arena / "blit-subtitles-gentle.wgsl").is_file()
+    if not (have_atlas and have_shader):
         import sys as _sys
         _sys.path.insert(0, str(ROOT / "mobile"))
         from stage_assets import stage_all
