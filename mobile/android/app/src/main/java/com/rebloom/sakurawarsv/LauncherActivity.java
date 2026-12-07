@@ -58,7 +58,7 @@ public class LauncherActivity extends Activity {
     private static final int INK = Color.rgb(255, 244, 239);
     private static final int MUTED = Color.rgb(227, 189, 205);
     private static final int RED = Color.rgb(201, 79, 109);
-    private static final String VERSION = "0.3";
+    private static final String VERSION = "0.4";
     private static final String[] PAGES = { "Play", "Install", "Settings", "Support", "About" };
 
     private SharedPreferences prefs;
@@ -438,10 +438,37 @@ public class LauncherActivity extends Activity {
                 + "A Bluetooth controller uses the standard mapping and works beside the touch pad.", 10, false, MUTED));
         content.addView(controls);
 
+        LinearLayout subtitles = card();
+        subtitles.addView(label("SUBTITLES", 10, true, GOLD));
+        choiceRow(subtitles, "Movie outline", "subtitle_outline",
+                new String[] { "Thin", "Small", "Strong" },
+                new String[] { "thin", "small", "strong" }, "small");
+        choiceRow(subtitles, "Movie text color", "subtitle_color",
+                new String[] { "White", "Warm white", "Yellow", "Cyan" },
+                new String[] { "FFFFFF", "FFF4DC", "FFE066", "A8EBFF" }, "FFFFFF");
+        choiceRow(subtitles, "Movie outline color", "subtitle_outline_color",
+                new String[] { "Black", "Dark blue", "Burgundy" },
+                new String[] { "000000", "101C38", "381020" }, "000000");
+        choiceRow(subtitles, "Dialogue appearance", "dialogue_style",
+                new String[] { "Original", "Custom" },
+                new String[] { "original", "custom" }, "original");
+        choiceRow(subtitles, "Dialogue text color", "dialogue_color",
+                new String[] { "Black", "White", "Warm white", "Yellow", "Cyan" },
+                new String[] { "000000", "FFFFFF", "FFF4DC", "FFE066", "A8EBFF" }, "000000");
+        choiceRow(subtitles, "Dialogue outline color", "dialogue_outline_color",
+                new String[] { "Warm white", "Black", "Dark blue", "Burgundy" },
+                new String[] { "FFF4DC", "000000", "101C38", "381020" }, "FFF4DC");
+        choiceRow(subtitles, "Dialogue outline", "dialogue_outline",
+                new String[] { "Thin", "Small", "Strong" },
+                new String[] { "thin", "small", "strong" }, "thin");
+        subtitles.addView(label("Movies use clean subtitles. Dialogue keeps its original appearance unless Custom is selected. "
+                + "Restart the game after changes.", 10, false, MUTED));
+        content.addView(subtitles);
+
         LinearLayout advanced = card();
         advanced.addView(label("ADVANCED", 10, true, GOLD));
         choiceRow(advanced, "De-dither", "dedither", new String[] { "On (temporal)", "Off" },
-                new String[] { "1", "0" }, "1");
+                new String[] { "1", "0" }, "0");
         TextView clear = button("Clear game cache", false, new View.OnClickListener() {
             @Override public void onClick(View v) { clearCache(); }
         });
@@ -559,8 +586,8 @@ public class LauncherActivity extends Activity {
     private void startDump() {
         String disc = findDisc();
         if (disc == null) return;
-        File shader = new File(dataDir, "blit-dedither.wgsl");
-        try { copyAsset("blit-dedither.wgsl", shader); } catch (IOException ignored) { }
+        File shader = new File(dataDir, "blit-subtitles-gentle.wgsl");
+        try { copyAsset("blit-subtitles-gentle.wgsl", shader); } catch (IOException ignored) { }
         String lang = pref("language", "en");
         Intent i = new Intent(this, GameActivity.class);
         i.putExtra("disc", disc);
@@ -917,8 +944,16 @@ public class LauncherActivity extends Activity {
         String disc = findDisc();
         if (disc == null) { chooseDisc(); return; }
         try {
-            File shader = new File(dataDir, "blit-dedither.wgsl");
-            copyAsset("blit-dedither.wgsl", shader);
+            // The gentle subtitle shader is the default (de-dither off). The temporal shader is
+            // only used when de-dither is on, matching the desktop launcher.
+            boolean dedither = "1".equals(pref("dedither", "0"));
+            String shaderName = dedither ? "blit-dedither.wgsl" : "blit-subtitles-gentle.wgsl";
+            File shader = new File(dataDir, shaderName);
+            copyAsset(shaderName, shader);
+            // The Arimo subtitle atlas: extracted once, then pointed at with PS2_SUBTITLE_PACK.
+            File font = new File(dataDir, "subtitles/font/27ff11f6317f47e4-20c700f0a35a9eeb-00001e54.dds");
+            font.getParentFile().mkdirs();
+            try { copyAsset("subtitles/font/" + font.getName(), font); } catch (IOException ignored) { }
             String lang = pref("language", "en");
             Intent i = new Intent(this, GameActivity.class);
             i.putExtra("disc", disc);
@@ -927,7 +962,7 @@ public class LauncherActivity extends Activity {
             i.putExtra("look", pref("look", "1"));
             i.putExtra("aspect", pref("aspect", "16:9"));
             i.putExtra("scale", pref("scale", "1"));
-            i.putExtra("dedither", pref("dedither", "1"));
+            i.putExtra("dedither", pref("dedither", "0"));
             i.putExtra("deinterlace", pref("deinterlace", "off"));
             i.putExtra("touch", pref("touch", "1"));
             i.putExtra("tap", pref("tap_advance", "1"));
@@ -936,6 +971,7 @@ public class LauncherActivity extends Activity {
             i.putExtra("touch_color", pref("touch_color", "#F5A9C1"));
             i.putExtra("touch_opacity", pref("touch_opacity", "0.7"));
             i.putExtra("shader", shader.getAbsolutePath());
+            i.putExtra("subtitles", subtitleSpec(font));
             File pack = activePack();
             if (pack == null) pack = activeDdsPack();   // a PCSX2 .dds pack works the same way
             i.putExtra("textures", pack != null ? pack.getAbsolutePath() : "");
@@ -943,6 +979,22 @@ public class LauncherActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "The game could not start: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** The eight subtitle values the native side splits on ';': see android_main.cpp. */
+    private String subtitleSpec(File font) {
+        String weight = pref("subtitle_outline", "small");
+        if (!"thin".equals(weight) && !"strong".equals(weight)) weight = "small";
+        String dialogueWeight = pref("dialogue_outline", "thin");
+        if (!"small".equals(dialogueWeight) && !"strong".equals(dialogueWeight)) dialogueWeight = "thin";
+        return font.getAbsolutePath()
+                + ";" + weight
+                + ";" + pref("subtitle_color", "FFFFFF")
+                + ";" + pref("subtitle_outline_color", "000000")
+                + ";" + pref("dialogue_style", "original")
+                + ";" + pref("dialogue_color", "000000")
+                + ";" + pref("dialogue_outline_color", "FFF4DC")
+                + ";" + dialogueWeight;
     }
 
     private void clearCache() {

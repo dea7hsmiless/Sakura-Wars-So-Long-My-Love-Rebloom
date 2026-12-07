@@ -18,7 +18,31 @@ namespace {
 struct Launch {
     std::string disc, data, memcard, shader;
     std::string look, aspect, scale, touch, tap, deinterlace, dedither, title, controller_db, textures, dump;
+    // 0.4 subtitle/dialogue styling, packed by the launcher as one ';'-separated string:
+    // dir;outline;color;outline_color;style;dcolor;doutline_color;doutline
+    std::string subtitles;
 };
+
+// The launcher hands the eight subtitle values over as one ';'-separated string:
+// dir;outline;color;outline_color;style;dcolor;doutline_color;doutline
+void apply_subtitles(const std::string &packed) {
+    std::string field[8];
+    int n = 0;
+    for (char c : packed) {
+        if (c == ';') { if (n < 7) ++n; continue; }
+        if (n < 8) field[n].push_back(c);
+    }
+    if (!field[0].empty()) setenv("PS2_SUBTITLE_PACK", field[0].c_str(), 1);
+    setenv("PS2_SUBTITLE_OUTLINE",
+           (field[1] == "thin" || field[1] == "strong") ? field[1].c_str() : "small", 1);
+    setenv("PS2_SUBTITLE_COLOR", field[2].empty() ? "FFFFFF" : field[2].c_str(), 1);
+    setenv("PS2_SUBTITLE_OUTLINE_COLOR", field[3].empty() ? "000000" : field[3].c_str(), 1);
+    setenv("PS2_DIALOGUE_STYLE", field[4] == "custom" ? "custom" : "original", 1);
+    setenv("PS2_DIALOGUE_COLOR", field[5].empty() ? "000000" : field[5].c_str(), 1);
+    setenv("PS2_DIALOGUE_OUTLINE_COLOR", field[6].empty() ? "FFF4DC" : field[6].c_str(), 1);
+    setenv("PS2_DIALOGUE_OUTLINE",
+           (field[7] == "small" || field[7] == "strong") ? field[7].c_str() : "thin", 1);
+}
 
 std::atomic<Launch *> g_launch{nullptr};
 
@@ -43,7 +67,8 @@ Java_com_rebloom_sakurawarsv_GameActivity_nativeLaunch(JNIEnv *env, jclass, jstr
                                                        jstring memcard, jstring shader, jstring look,
                                                        jstring aspect, jstring scale, jstring touch,
                                                        jstring tap, jstring deinterlace, jstring dedither,
-                                                       jstring title, jstring controller_db, jstring textures, jstring dump) {
+                                                       jstring title, jstring controller_db, jstring textures,
+                                                       jstring dump, jstring subtitles) {
     Launch *launch = new Launch;
     launch->disc = text(env, disc);
     launch->data = text(env, data);
@@ -60,6 +85,7 @@ Java_com_rebloom_sakurawarsv_GameActivity_nativeLaunch(JNIEnv *env, jclass, jstr
     launch->controller_db = text(env, controller_db);
     launch->textures = text(env, textures);
     launch->dump = text(env, dump);
+    launch->subtitles = text(env, subtitles);
     Launch *old = g_launch.exchange(launch, std::memory_order_acq_rel);
     delete old;
     __android_log_print(ANDROID_LOG_INFO, "Rebloom", "nativeLaunch disc=%s data=%s", launch->disc.c_str(),
@@ -80,11 +106,12 @@ extern "C" int SDL_main(int argc, char **argv) {
     const std::string touch = launch ? launch->touch : "1";
     const std::string tap = launch ? launch->tap : "1";
     const std::string deinterlace = launch ? launch->deinterlace : "off";
-    const std::string dedither = launch ? launch->dedither : "1";
+    const std::string dedither = launch ? launch->dedither : "0";
     const std::string title = launch ? launch->title : "Sakura Wars V: So Long, My Love - Rebloom";
     const std::string controller_db = launch ? launch->controller_db : "";
     const std::string textures = launch ? launch->textures : "";
     const std::string dump = launch ? launch->dump : "";
+    const std::string subtitles = launch ? launch->subtitles : "";
 
     __android_log_print(ANDROID_LOG_INFO, "Rebloom", "SDL_main disc=%s data=%s touch=%s",
                         disc.c_str(), data.c_str(), touch.c_str());
@@ -98,7 +125,10 @@ extern "C" int SDL_main(int argc, char **argv) {
     setenv("REBLOOM_TOUCH", touch.c_str(), 1);
     setenv("REBLOOM_TAP", tap.c_str(), 1);
     if (deinterlace == "off") setenv("PS2_NO_DEINTERLACE", "1", 1);
-    if (dedither == "1" && !shader.empty()) setenv("PS2_BLIT_SHADER", shader.c_str(), 1);
+    // The launcher picks the shader file: the temporal one when de-dither is on, the gentle
+    // subtitle one otherwise (the desktop default). Both ship beside the game.
+    if (!shader.empty()) setenv("PS2_BLIT_SHADER", shader.c_str(), 1);
+    apply_subtitles(subtitles);
     if (!controller_db.empty()) setenv("SDL_GAMECONTROLLERCONFIG_FILE", controller_db.c_str(), 1);
     if (!textures.empty()) {
         // Two kinds of pack arrive through the same extra: a folder of PCSX2 .dds files (the runtime

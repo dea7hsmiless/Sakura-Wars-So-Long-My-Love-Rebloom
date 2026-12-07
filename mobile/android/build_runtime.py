@@ -66,7 +66,10 @@ GENERATED = [
     "live_hdr_ee_live_abi.cpp",
 ]
 
-SKIP = {"vujit_dump.cpp", "port.cpp"}
+# recomp/main.cpp, vurecomp.cpp and vujit_dump.cpp are the dev tools' own entry
+# points; building any into the archive adds a second _main that can hijack the
+# link entry symbol (the iOS 0.4 force-close was exactly this). Keep them out.
+SKIP = {"main.cpp", "vurecomp.cpp", "vujit_dump.cpp", "port.cpp"}
 
 BASE = [
     "-target", TARGET,
@@ -157,6 +160,17 @@ def main() -> int:
     print(f"ndk:    {NDK.name}")
     print(f"target: {TARGET}")
     print(f"out:    {OUT}")
+    # The app's assets folder needs the derived subtitle atlas and gentle shader. Both are
+    # gitignored, so a fresh clone gets them staged here from a release package or an
+    # explicit REBLOOM_SUBTITLE_ATLAS / REBLOOM_SUBTITLE_SHADER.
+    arena = ROOT / "mobile" / "android" / "app" / "src" / "main" / "assets"
+    if not (arena / "subtitles" / "font").is_dir() or not any((arena / "subtitles" / "font").glob("*.dds")):
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "mobile"))
+        from stage_assets import stage_all
+        atlas, shader = stage_all(arena, ROOT)
+        print(f"staged atlas:  {atlas}")
+        print(f"staged shader: {shader}")
     if build(runtime_sources(), "libps2runtime.a"):
         return 1
     if build(game_sources(), "libps2game.a"):

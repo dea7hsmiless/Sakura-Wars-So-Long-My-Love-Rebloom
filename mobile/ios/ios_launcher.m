@@ -10,7 +10,7 @@
 #import "ios_launcher.h"
 
 #ifndef REBLOOM_VERSION
-#define REBLOOM_VERSION "0.3"
+#define REBLOOM_VERSION "0.4"
 #endif
 
 static UIColor *RGB(int hex) {
@@ -422,6 +422,64 @@ static NSString *NextOpacity(NSString *value) {
     return values[(i == NSNotFound ? 3 : i + 1) % values.count];
 }
 
+// Subtitle and dialogue options mirror the desktop Subtitles page. The values are the
+// same tokens the runtime reads from PS2_SUBTITLE_* and PS2_DIALOGUE_*.
+static NSString *SubtitleWeightName(NSString *v) {
+    if ([v isEqual:@"thin"]) return @"Thin";
+    if ([v isEqual:@"strong"]) return @"Strong";
+    return @"Small";
+}
+static NSString *NextSubtitleWeight(NSString *v) {
+    NSArray *values = @[@"thin", @"small", @"strong"];
+    NSUInteger i = [values indexOfObject:v];
+    return values[(i == NSNotFound ? 1 : i + 1) % values.count];
+}
+static NSString *NextDialogueWeight(NSString *v) {
+    NSArray *values = @[@"thin", @"small", @"strong"];
+    NSUInteger i = [values indexOfObject:v];
+    return values[(i == NSNotFound ? 0 : i + 1) % values.count];
+}
+static NSString *SubtitleColorName(NSString *v) {
+    NSDictionary *names = @{@"FFFFFF": @"White", @"FFF4DC": @"Warm white",
+                            @"FFE066": @"Yellow", @"A8EBFF": @"Cyan"};
+    return names[v.uppercaseString] ?: v;
+}
+static NSString *NextSubtitleColor(NSString *v) {
+    NSArray *values = @[@"FFFFFF", @"FFF4DC", @"FFE066", @"A8EBFF"];
+    NSUInteger i = [values indexOfObject:v.uppercaseString];
+    return values[(i == NSNotFound ? 0 : i + 1) % values.count];
+}
+static NSString *NextSubtitleOutlineColor(NSString *v) {
+    NSArray *values = @[@"000000", @"101C38", @"381020"];
+    NSUInteger i = [values indexOfObject:v.uppercaseString];
+    return values[(i == NSNotFound ? 0 : i + 1) % values.count];
+}
+// Dialogue text color has a wider palette (it defaults to black, the game's own ink).
+static NSString *NextDialogueColor(NSString *v) {
+    NSArray *values = @[@"000000", @"FFFFFF", @"FFF4DC", @"FFE066", @"A8EBFF"];
+    NSUInteger i = [values indexOfObject:v.uppercaseString];
+    return values[(i == NSNotFound ? 0 : i + 1) % values.count];
+}
+static NSString *NextDialogueOutlineColor(NSString *v) {
+    NSArray *values = @[@"FFF4DC", @"000000", @"101C38", @"381020"];
+    NSUInteger i = [values indexOfObject:v.uppercaseString];
+    return values[(i == NSNotFound ? 0 : i + 1) % values.count];
+}
+static NSString *DialogueStyleName(NSString *v) {
+    return [v isEqual:@"custom"] ? @"Custom" : @"Original";
+}
+static NSString *NextDialogueStyle(NSString *v) {
+    return [v isEqual:@"custom"] ? @"original" : @"custom";
+}
+// The subtitle font folder: bundled in the app under game/subtitles/font.
+static NSString *SubtitleFontDir(void) {
+    return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"game/subtitles/font"];
+}
+// The gentle present shader, shipped beside blit-dedither.wgsl.
+static NSString *GentleShaderPath(void) {
+    return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"game/blit-subtitles-gentle.wgsl"];
+}
+
 @interface RebloomLauncher : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic, strong) UIStackView *rail;
 @property(nonatomic, strong) NSLayoutConstraint *railWidthConstraint;
@@ -452,6 +510,13 @@ static NSString *NextOpacity(NSString *value) {
 @property(nonatomic, strong) UIButton *touchOpacity;
 @property(nonatomic, strong) UIButton *haptics;
 @property(nonatomic, strong) UIButton *stickHaptics;
+@property(nonatomic, strong) UIButton *subtitleOutline;
+@property(nonatomic, strong) UIButton *subtitleColor;
+@property(nonatomic, strong) UIButton *subtitleOutlineColor;
+@property(nonatomic, strong) UIButton *dialogueStyle;
+@property(nonatomic, strong) UIButton *dialogueColor;
+@property(nonatomic, strong) UIButton *dialogueOutlineColor;
+@property(nonatomic, strong) UIButton *dialogueOutline;
 @property(nonatomic, strong) UISegmentedControl *language;
 @property(nonatomic, strong) UIProgressView *progress;
 @property(nonatomic, strong) NSURL *pendingISO;
@@ -894,6 +959,27 @@ void ios_launcher_receive_url(void *nsurl) {
         "A Bluetooth controller uses the standard mapping and works beside the touch pad." size:10 bold:NO color:RGB(0xE3BDCD)]];
     [self.stack addArrangedSubview:controls];
 
+    UIView *subtitles = [self card];
+    UIStackView *subs = [self cardStack:subtitles spacing:8];
+    [subs addArrangedSubview:[self label:@"SUBTITLES" size:10 bold:YES color:RGB(0xF5A9C1)]];
+    self.subtitleOutline = [self button:@"" action:@selector(cycleSubtitleOutline) primary:NO];
+    [subs addArrangedSubview:[self row:@"Movie outline" value:self.subtitleOutline]];
+    self.subtitleColor = [self button:@"" action:@selector(cycleSubtitleColor) primary:NO];
+    [subs addArrangedSubview:[self row:@"Movie text color" value:self.subtitleColor]];
+    self.subtitleOutlineColor = [self button:@"" action:@selector(cycleSubtitleOutlineColor) primary:NO];
+    [subs addArrangedSubview:[self row:@"Movie outline color" value:self.subtitleOutlineColor]];
+    self.dialogueStyle = [self button:@"" action:@selector(cycleDialogueStyle) primary:NO];
+    [subs addArrangedSubview:[self row:@"Dialogue appearance" value:self.dialogueStyle]];
+    self.dialogueColor = [self button:@"" action:@selector(cycleDialogueColor) primary:NO];
+    [subs addArrangedSubview:[self row:@"Dialogue text color" value:self.dialogueColor]];
+    self.dialogueOutlineColor = [self button:@"" action:@selector(cycleDialogueOutlineColor) primary:NO];
+    [subs addArrangedSubview:[self row:@"Dialogue outline color" value:self.dialogueOutlineColor]];
+    self.dialogueOutline = [self button:@"" action:@selector(cycleDialogueOutline) primary:NO];
+    [subs addArrangedSubview:[self row:@"Dialogue outline" value:self.dialogueOutline]];
+    [subs addArrangedSubview:[self label:@"Movies use clean subtitles. Dialogue keeps its original appearance unless Custom is selected. Restart the game after changes."
+        size:10 bold:NO color:RGB(0xE3BDCD)]];
+    [self.stack addArrangedSubview:subtitles];
+
     UIView *advanced = [self card];
     UIStackView *a = [self cardStack:advanced spacing:8];
     [a addArrangedSubview:[self label:@"ADVANCED" size:10 bold:YES color:RGB(0xF5A9C1)]];
@@ -1009,8 +1095,10 @@ void ios_launcher_receive_url(void *nsurl) {
     if ([Get(@"deinterlace", @"off") isEqual:@"off"]) setenv("PS2_NO_DEINTERLACE", "1", 1);
     NSString *scale = Get(@"scale", @"1");
     if (scale.length) setenv("PS2_SCALE", scale.UTF8String, 1);
-    if ([Get(@"dedither", @"1") isEqual:@"1"] && Exists(ShaderPath()))
+    if ([Get(@"dedither", @"0") isEqual:@"1"] && Exists(ShaderPath()))
         setenv("PS2_BLIT_SHADER", ShaderPath().fileSystemRepresentation, 1);
+    else if (Exists(GentleShaderPath()))
+        setenv("PS2_BLIT_SHADER", GentleShaderPath().fileSystemRepresentation, 1);
     // The dump wins over any installed pack: a pack must not be dumped over itself.
     unsetenv("PS2_TEX_OVERRIDE_DIR");
     unsetenv("PS2_TEX_OVERRIDE_ALL");
@@ -1072,7 +1160,7 @@ void ios_launcher_receive_url(void *nsurl) {
     self.play.enabled = disc != nil;
     self.play.alpha = disc ? 1.0 : 0.45;
     [self.play setTitle:(disc ? @"Play" : @"Import") forState:UIControlStateNormal];
-    [self.dedither setTitle:([Get(@"dedither", @"1") isEqual:@"1"] ? @"On (temporal)" : @"Off") forState:UIControlStateNormal];
+    [self.dedither setTitle:([Get(@"dedither", @"0") isEqual:@"1"] ? @"On (temporal)" : @"Off") forState:UIControlStateNormal];
     [self.look setTitle:LookName(Get(@"look", @"1")) forState:UIControlStateNormal];
     [self.aspect setTitle:AspectName(Get(@"aspect", @"16:9")) forState:UIControlStateNormal];
     [self.deinterlace setTitle:([Get(@"deinterlace", @"off") isEqual:@"off"] ? @"Off (sharp)" : @"Blend") forState:UIControlStateNormal];
@@ -1083,6 +1171,13 @@ void ios_launcher_receive_url(void *nsurl) {
     [self.haptics setTitle:([Get(@"haptics", @"1") isEqual:@"1"] ? @"On" : @"Off") forState:UIControlStateNormal];
     [self.stickHaptics setTitle:([Get(@"stick_haptics", @"1") isEqual:@"1"] ? @"On" : @"Off") forState:UIControlStateNormal];
     [self.tapAdvance setTitle:([Get(@"tap_advance", @"1") isEqual:@"1"] ? @"On (tap the screen)" : @"Off") forState:UIControlStateNormal];
+    [self.subtitleOutline setTitle:SubtitleWeightName(Get(@"subtitle_outline", @"small")) forState:UIControlStateNormal];
+    [self.subtitleColor setTitle:SubtitleColorName(Get(@"subtitle_color", @"FFFFFF")) forState:UIControlStateNormal];
+    [self.subtitleOutlineColor setTitle:SubtitleColorName(Get(@"subtitle_outline_color", @"000000")) forState:UIControlStateNormal];
+    [self.dialogueStyle setTitle:DialogueStyleName(Get(@"dialogue_style", @"original")) forState:UIControlStateNormal];
+    [self.dialogueColor setTitle:SubtitleColorName(Get(@"dialogue_color", @"000000")) forState:UIControlStateNormal];
+    [self.dialogueOutlineColor setTitle:SubtitleColorName(Get(@"dialogue_outline_color", @"FFF4DC")) forState:UIControlStateNormal];
+    [self.dialogueOutline setTitle:SubtitleWeightName(Get(@"dialogue_outline", @"thin")) forState:UIControlStateNormal];
     if (!self.busy) {
         self.status.text = [NSString stringWithFormat:@"  %@  /  %@  /  %@  /  %@x  /  touch %@  /  Rebloom %s",
             disc ? @"Ready" : @"No disc", [Language() isEqual:@"jp"] ? @"Japanese voices" : @"English voices",
@@ -1096,7 +1191,7 @@ void ios_launcher_receive_url(void *nsurl) {
     [self refresh];
 }
 - (void)toggleDedither {
-    Set(@"dedither", [Get(@"dedither", @"1") isEqual:@"1"] ? @"0" : @"1");
+    Set(@"dedither", [Get(@"dedither", @"0") isEqual:@"1"] ? @"0" : @"1");
     [self refresh];
 }
 - (void)cycleLook {
@@ -1130,6 +1225,34 @@ void ios_launcher_receive_url(void *nsurl) {
 }
 - (void)cycleTouchOpacity {
     Set(@"touch_opacity", NextOpacity(Get(@"touch_opacity", @"0.7")));
+    [self refresh];
+}
+- (void)cycleSubtitleOutline {
+    Set(@"subtitle_outline", NextSubtitleWeight(Get(@"subtitle_outline", @"small")));
+    [self refresh];
+}
+- (void)cycleSubtitleColor {
+    Set(@"subtitle_color", NextSubtitleColor(Get(@"subtitle_color", @"FFFFFF")));
+    [self refresh];
+}
+- (void)cycleSubtitleOutlineColor {
+    Set(@"subtitle_outline_color", NextSubtitleOutlineColor(Get(@"subtitle_outline_color", @"000000")));
+    [self refresh];
+}
+- (void)cycleDialogueStyle {
+    Set(@"dialogue_style", NextDialogueStyle(Get(@"dialogue_style", @"original")));
+    [self refresh];
+}
+- (void)cycleDialogueColor {
+    Set(@"dialogue_color", NextDialogueColor(Get(@"dialogue_color", @"000000")));
+    [self refresh];
+}
+- (void)cycleDialogueOutlineColor {
+    Set(@"dialogue_outline_color", NextDialogueOutlineColor(Get(@"dialogue_outline_color", @"FFF4DC")));
+    [self refresh];
+}
+- (void)cycleDialogueOutline {
+    Set(@"dialogue_outline", NextDialogueWeight(Get(@"dialogue_outline", @"thin")));
     [self refresh];
 }
 - (void)toggleHaptics {
@@ -1332,8 +1455,28 @@ void ios_launcher_receive_url(void *nsurl) {
     if ([Get(@"deinterlace", @"off") isEqual:@"off"]) setenv("PS2_NO_DEINTERLACE", "1", 1);
     NSString *scale = Get(@"scale", @"1");
     if (scale.length) setenv("PS2_SCALE", scale.UTF8String, 1);
-    if ([Get(@"dedither", @"1") isEqual:@"1"] && Exists(ShaderPath()))
+    // Presentation shader: de-dither on uses the temporal shader, off (the default) uses the
+    // gentle subtitle shader -- the same choice the desktop launcher makes.
+    if ([Get(@"dedither", @"0") isEqual:@"1"] && Exists(ShaderPath())) {
         setenv("PS2_BLIT_SHADER", ShaderPath().fileSystemRepresentation, 1);
+    } else if (Exists(GentleShaderPath())) {
+        setenv("PS2_BLIT_SHADER", GentleShaderPath().fileSystemRepresentation, 1);
+    } else {
+        unsetenv("PS2_BLIT_SHADER");
+    }
+    // Clean subtitles and optional dialogue styling, identical to the desktop launcher.
+    if (Exists(SubtitleFontDir())) setenv("PS2_SUBTITLE_PACK", SubtitleFontDir().fileSystemRepresentation, 1);
+    NSString *subWeight = Get(@"subtitle_outline", @"small");
+    setenv("PS2_SUBTITLE_OUTLINE",
+           ([subWeight isEqual:@"thin"] || [subWeight isEqual:@"strong"]) ? subWeight.UTF8String : "small", 1);
+    setenv("PS2_SUBTITLE_COLOR", Get(@"subtitle_color", @"FFFFFF").UTF8String, 1);
+    setenv("PS2_SUBTITLE_OUTLINE_COLOR", Get(@"subtitle_outline_color", @"000000").UTF8String, 1);
+    setenv("PS2_DIALOGUE_STYLE", [Get(@"dialogue_style", @"original") isEqual:@"custom"] ? "custom" : "original", 1);
+    setenv("PS2_DIALOGUE_COLOR", Get(@"dialogue_color", @"000000").UTF8String, 1);
+    setenv("PS2_DIALOGUE_OUTLINE_COLOR", Get(@"dialogue_outline_color", @"FFF4DC").UTF8String, 1);
+    NSString *dialogueWeight = Get(@"dialogue_outline", @"thin");
+    setenv("PS2_DIALOGUE_OUTLINE",
+           ([dialogueWeight isEqual:@"strong"] || [dialogueWeight isEqual:@"small"]) ? dialogueWeight.UTF8String : "thin", 1);
     NSString *pack = ActivePack();
     if (pack.length) {
         setenv("PS2_TEX_OVERRIDE_DIR", pack.fileSystemRepresentation, 1);

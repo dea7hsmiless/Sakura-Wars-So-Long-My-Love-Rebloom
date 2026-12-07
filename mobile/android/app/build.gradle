@@ -1,6 +1,7 @@
 plugins { id 'com.android.application' }
 
-def repo = new File('C:/recomp/ps2-native-recomp')
+// e1f7528 (591f372 + shape pre-filter): the freeze-fix tree, not the main worktree
+def repo = new File('C:/recomp/rebloom04-freezefix')
 def sdl = new File('C:/Users/Donte/Documents/Codex/ios-toolchain-references/SDL2')
 def runtimeArm = new File('C:/Users/Donte/AppData/Local/Temp/opencode/android-runtime-arm64')
 def runtimeX64 = new File('C:/Users/Donte/AppData/Local/Temp/opencode/android-runtime-x86_64')
@@ -35,8 +36,8 @@ android {
         applicationId 'com.rebloom.sakurawarsv'
         minSdk 28
         targetSdk 35
-        versionCode 3
-        versionName '0.3'
+        versionCode 4
+        versionName '0.4'
         ndk { abiFilters abiTarget }
         externalNativeBuild {
             cmake {

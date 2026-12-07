@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TREE = ROOT / "Rebloom-0.1-Windows-x86_64"
-RECOMP = Path(r"C:\recomp\ps2-native-recomp")
+RECOMP = Path(os.environ.get("REBLOOM_ROOT", r"C:\recomp\rebloom04-freezefix"))
 
 SDK = Path(os.environ.get("IOS_SDK", r"C:\Users\Donte\OpenFruit-iOS-SDK-27.3\Xcode-beta.app\Contents\Developer\Platforms\iPhoneOS.platform\Developer\SDKs\iPhoneOS.sdk"))
 LLVM = Path(os.environ.get("IOS_LLVM", r"C:\Users\Donte\AppData\Local\Programs\Swift\Toolchains\6.4.1+Asserts\usr"))
@@ -123,6 +123,30 @@ def main() -> int:
         for icon in sorted(icons.glob("*.png")):
             shutil.copy2(icon, app / icon.name)
     shutil.copy2(TREE / "game" / "blit-dedither.wgsl", app / "game" / "blit-dedither.wgsl")
+    # The 0.4 subtitle pipeline: the gentle present shader (used when de-dither is off) and
+    # the Arimo subtitle atlas. Both ship in every other package; the launcher points the
+    # runtime at them, so the app must carry them too. They live beside this script so the
+    # source tree builds without reaching into a neighbouring package folder.
+    gentle = HERE / "assets" / "blit-subtitles-gentle.wgsl"
+    if not gentle.is_file():
+        # A fresh clone has no assets/ folder: these two are derived and not in git.
+        import sys as _sys
+        _sys.path.insert(0, str(HERE.parent))
+        from stage_assets import stage_shader
+        gentle = stage_shader(HERE / "assets", ROOT)
+    shutil.copy2(gentle, app / "game" / "blit-subtitles-gentle.wgsl")
+    atlas_dir = app / "game" / "subtitles" / "font"
+    atlas_dir.mkdir(parents=True, exist_ok=True)
+    sources = sorted((HERE / "assets" / "subtitles" / "font").glob("*.dds"))
+    if not sources:
+        import sys as _sys
+        _sys.path.insert(0, str(HERE.parent))
+        from stage_assets import stage_atlas
+        sources = [stage_atlas(HERE / "assets" / "subtitles" / "font", ROOT)]
+    for atlas in sources:
+        shutil.copy2(atlas, atlas_dir / atlas.name)
+    if not any(atlas_dir.glob("*.dds")):
+        raise SystemExit(f"missing subtitle atlas under {HERE / 'assets' / 'subtitles' / 'font'}")
 
     # The app must carry no game data. The user imports a disc in the launcher.
     print(f"app: {app}")

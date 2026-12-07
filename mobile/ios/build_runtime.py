@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-RECOMP = Path(r"C:\recomp\ps2-native-recomp")
+RECOMP = Path(os.environ.get("REBLOOM_ROOT", r"C:\recomp\rebloom04-freezefix"))
 SDK = Path(os.environ.get("IOS_SDK", r"C:\Users\Donte\OpenFruit-iOS-SDK-27.3\Xcode-beta.app\Contents\Developer\Platforms\iPhoneOS.platform\Developer\SDKs\iPhoneOS.sdk"))
 LLVM = Path(os.environ.get("IOS_LLVM", r"C:\Users\Donte\AppData\Local\Programs\Swift\Toolchains\6.4.1+Asserts\usr"))
 OUT = Path(os.environ.get("IOS_RUNTIME", str(Path(os.environ["TEMP"]) / "opencode" / "ios-runtime")))
@@ -42,8 +42,12 @@ BASE = [
 ]
 
 # The runtime library: everything under runtime/ plus the recompiler tables. The dev-only
-# command-line tools live in recomp/ too but are not part of a game build.
-SKIP = {"vujit_dump.cpp", "port.cpp"}
+# command-line tools live in recomp/ too but are not part of a game build. main.cpp,
+# vurecomp.cpp and vujit_dump.cpp are the eerecomp/vurecomp tool entry points: building
+# any of them into the archive puts a second _main on the link line that can satisfy the
+# entry symbol before SDL's main hook, which made the shipped iOS app print "usage:
+# eerecomp" and exit (the 0.4 force-close). Keep them out.
+SKIP = {"main.cpp", "vurecomp.cpp", "vujit_dump.cpp", "port.cpp"}
 
 # CMake generates these into the build folder (WGSL shader blobs and the live-translation
 # headers); the app links symbols from them, so they must go into the library too.

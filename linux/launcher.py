@@ -22,10 +22,18 @@ from tkinter import filedialog, messagebox, ttk
 
 APP = "Rebloom Launcher"
 TITLE = "Sakura Wars V: So Long, My Love - Rebloom"
-VERSION = "0.3"
+VERSION = "0.4"
 REPO = "dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+
+
+def hex_color(value: str, fallback: str) -> str:
+    """A six-digit hex color, or the fallback. Mirrors the Windows launcher's SubtitleColor."""
+    value = (value or "").strip()
+    if len(value) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in value):
+        return fallback
+    return value.upper()
 
 
 def clean_version(text: str) -> str:
@@ -741,9 +749,29 @@ class Launcher:
         env["PS2_EXCLUSIVE_FULLSCREEN"] = "1" if self.get("fs_mode", "exclusive") == "exclusive" else "0"
         if self.get("deinterlace", "off") == "off":
             env["PS2_NO_DEINTERLACE"] = "1"
-        shader = self.resources / "game" / "blit-dedither.wgsl"
-        if self.get("dedither", "1") == "1" and shader.is_file():
-            env["PS2_BLIT_SHADER"] = str(shader)
+        # Presentation shader: de-dither on uses the temporal shader, off (the default) uses the
+        # gentle subtitle shader -- the same choice the desktop launcher makes.
+        gentle = self.resources / "game" / "blit-subtitles-gentle.wgsl"
+        temporal = self.resources / "game" / "blit-dedither.wgsl"
+        if self.get("dedither", "0") == "1" and temporal.is_file():
+            env["PS2_BLIT_SHADER"] = str(temporal)
+        elif gentle.is_file():
+            env["PS2_BLIT_SHADER"] = str(gentle)
+        else:
+            env.pop("PS2_BLIT_SHADER", None)
+        # Clean subtitles and optional dialogue styling, identical to the Windows launcher.
+        font = self.resources / "subtitles" / "font"
+        if font.is_dir():
+            env["PS2_SUBTITLE_PACK"] = str(font)
+        weight = self.get("subtitle_outline", "small")
+        env["PS2_SUBTITLE_OUTLINE"] = weight if weight in ("thin", "strong") else "small"
+        env["PS2_SUBTITLE_COLOR"] = hex_color(self.get("subtitle_color", "FFFFFF"), "FFFFFF")
+        env["PS2_SUBTITLE_OUTLINE_COLOR"] = hex_color(self.get("subtitle_outline_color", "000000"), "000000")
+        env["PS2_DIALOGUE_STYLE"] = "custom" if self.get("dialogue_style", "original") == "custom" else "original"
+        env["PS2_DIALOGUE_COLOR"] = hex_color(self.get("dialogue_color", "000000"), "000000")
+        env["PS2_DIALOGUE_OUTLINE_COLOR"] = hex_color(self.get("dialogue_outline_color", "FFF4DC"), "FFF4DC")
+        dialogue_weight = self.get("dialogue_outline", "thin")
+        env["PS2_DIALOGUE_OUTLINE"] = dialogue_weight if dialogue_weight in ("small", "strong") else "thin"
         env["PS2_PRESENT_MODE"] = self.get("vsync", "fifo")
         env["PS2_FRAME_LATENCY"] = self.get("latency", "2")
         env["PS2_WINDOW_TITLE"] = TITLE
@@ -1338,6 +1366,31 @@ class Launcher:
         card = self.card()
         inner = tk.Frame(card, bg=CARD)
         inner.pack(fill="x", padx=22, pady=14)
+        tk.Label(inner, text="Subtitles", bg=CARD, fg=GOLD, font=("DejaVu Sans", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
+        self.stepper(inner, 1, "Movie outline", "subtitle_outline",
+                     [("Thin", "thin"), ("Small (default)", "small"), ("Strong", "strong")], "small")
+        self.stepper(inner, 2, "Movie text color", "subtitle_color",
+                     [("White", "FFFFFF"), ("Warm white", "FFF4DC"), ("Yellow", "FFE066"), ("Cyan", "A8EBFF")], "FFFFFF")
+        self.stepper(inner, 3, "Movie outline color", "subtitle_outline_color",
+                     [("Black", "000000"), ("Dark blue", "101C38"), ("Burgundy", "381020")], "000000")
+        self.stepper(inner, 4, "Dialogue appearance", "dialogue_style",
+                     [("Original (default)", "original"), ("Custom", "custom")], "original")
+        self.stepper(inner, 5, "Dialogue text color", "dialogue_color",
+                     [("Black", "000000"), ("White", "FFFFFF"), ("Warm white", "FFF4DC"),
+                      ("Yellow", "FFE066"), ("Cyan", "A8EBFF")], "000000")
+        self.stepper(inner, 6, "Dialogue outline color", "dialogue_outline_color",
+                     [("Warm white", "FFF4DC"), ("Black", "000000"), ("Dark blue", "101C38"),
+                      ("Burgundy", "381020")], "FFF4DC")
+        self.stepper(inner, 7, "Dialogue outline", "dialogue_outline",
+                     [("Thin", "thin"), ("Small", "small"), ("Strong", "strong")], "thin")
+        tk.Label(inner, text="Movies use clean subtitles. Dialogue keeps its original appearance unless Custom is selected. "
+                             "Restart the game after changes.",
+                 bg=CARD, fg=MUTED, font=("DejaVu Sans", 8), wraplength=650, justify="left").grid(
+            row=8, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+        card = self.card()
+        inner = tk.Frame(card, bg=CARD)
+        inner.pack(fill="x", padx=22, pady=14)
         tk.Label(inner, text="Texture pack", bg=CARD, fg=GOLD,
                  font=("DejaVu Sans", 10, "bold")).pack(anchor="w")
         active = self.active_pack()
@@ -1389,7 +1442,7 @@ class Launcher:
         inner = tk.Frame(card, bg=CARD)
         inner.pack(fill="x", padx=22, pady=14)
         tk.Label(inner, text="Advanced", bg=CARD, fg=GOLD, font=("DejaVu Sans", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
-        self.stepper(inner, 1, "De-dither", "dedither", [("On (soften fades)", "1"), ("Off", "0")], "1",
+        self.stepper(inner, 1, "De-dither", "dedither", [("On (soften fades)", "1"), ("Off", "0")], "0",
                      "Temporal 8×8 pattern-aware; smoother fades and video, lighter at edges.")
         self.stepper(inner, 2, "When opened", "bypass", [("Show the launcher", "0"), ("Play immediately", "1")], "0")
         row = tk.Frame(inner, bg=CARD)
