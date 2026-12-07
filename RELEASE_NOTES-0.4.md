@@ -59,3 +59,8 @@ own disc.
 - Movie/dialogue role detection is confirmed for the opening movie and the tested dialogue
   scenes, not for every scene in the game.
 - The iOS package is unsigned; it must be signed before installation.
+
+## Confirmed on device
+
+- Windows: two full play sessions on the reporter's machine, no freeze; worst frame 92 ms.
+- iOS: installs and opens normally; the launch-time force-close is fixed.
