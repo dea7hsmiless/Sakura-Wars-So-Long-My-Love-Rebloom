@@ -2,8 +2,9 @@
 
 The game executable in each Rebloom package is built from
 [`ps2-native-recomp`](https://github.com/exoteric33/ps2-native-recomp), a separate project by
-exoteric33. Rebloom does not vendor that project's source; this folder carries the patch applied to
-it so the shipped binaries can be reproduced.
+exoteric33 (MIT). The built tree is vendored at [`../runtime-source`](../runtime-source), so a
+clone of this repository can rebuild everything. This folder additionally carries the same changes
+as patches, for anyone who would rather apply them to their own checkout of upstream.
 
 ## What is here
 
@@ -31,12 +32,13 @@ recorded in `BUILD-MANIFEST.json` in the release folder (`2416dbd`), and the bui
 platform are in `Rebloom-0.1-Windows-x86_64/source/BUILDING.md` and
 `mobile/android/build_runtime.py`.
 
-## Why it is a patch and not the source
+## Patches and the vendored tree
 
-`ps2-native-recomp` is someone else's project under its own licence. Copying its tree into this
-repository would misrepresent authorship, and a full copy would drift from upstream the moment
-either side changed. A patch states exactly what Rebloom changed and applies cleanly to a pinned
-commit.
+Both are kept, for different reasons. [`../runtime-source`](../runtime-source) is the tree the
+release was actually built from, so a clone rebuilds without depending on a second repository. A
+patch states exactly what Rebloom changed, and applies cleanly to the pinned upstream commit, so the
+diff against upstream stays readable. Upstream is MIT, so either form is fine; its `LICENSE` travels
+with the vendored copy.
 
 If you only want to *play*, you do not need any of this — the release packages already contain the
 built game. This folder exists for people rebuilding it.

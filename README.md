@@ -139,7 +139,11 @@ Android/iOS default to **1× internal resolution**.
 
 ## Build from source
 
-The repository contains the translated C++ and full rebuild notes:
+The recompiler, runtime and runner live in [`runtime-source/`](runtime-source) — upstream
+`ps2-native-recomp` at the state 0.4 was built from. Everything here builds against it, so a clone
+of this repository contains all the source needed for every artifact.
+
+The repository also contains the Windows launcher and rebuild notes in
 `Rebloom-0.1-Windows-x86_64/source/`. The launcher is a single C# file compiled by the .NET
 Framework 4 `csc.exe` that ships with Windows.
 
