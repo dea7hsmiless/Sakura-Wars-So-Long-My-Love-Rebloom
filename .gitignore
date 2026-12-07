@@ -76,3 +76,10 @@ Rebloom-0.*-*.AppImage
 
 # Backups made while assembling a release
 *.bak-*
+
+# Assets staged into a mobile app by mobile/stage_assets.py. They are derived, like
+# the atlas above: the shader is versioned at tools/subtitle-font/ and the atlas is
+# rebuilt from the game with build_subtitle_font.py. A build copies them in; git
+# must not, or a stray "git add -A" would commit a packaged duplicate.
+mobile/android/app/src/main/assets/blit-subtitles-gentle.wgsl
+mobile/ios/assets/
